@@ -1,3 +1,4 @@
+import {drawCover} from "./cover.js";
 import {renderWav, type Beat} from "./audio.js";
 
 type Variant = "motion" | "fixed-tempo" | "fixed-tone";
@@ -53,6 +54,29 @@ let materialRequest = 0;
 let mixRequest = 0;
 let animation = 0;
 
+const hero = document.querySelector<HTMLElement>(".hero")!;
+const cover = element<HTMLCanvasElement>("sculpture");
+const darkSystem = window.matchMedia("(prefers-color-scheme: dark)");
+const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+let preference: string | null = null;
+try { preference = localStorage.getItem("beatdance-theme"); } catch { /* Storage can be disabled. */ }
+function applyTheme() {
+  const dark = preference === "dark" || (preference !== "light" && darkSystem.matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  element("theme").setAttribute("aria-pressed", String(dark));
+  element("theme").setAttribute("aria-label", "暗色主题");
+  element("theme-label").textContent = dark ? "暗色" : "亮色";
+  drawScore();
+}
+element("theme").addEventListener("click", () => {
+  preference = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  try { localStorage.setItem("beatdance-theme", preference); } catch { /* Keep the selection for this visit. */ }
+  applyTheme();
+});
+darkSystem.addEventListener("change", applyTheme);
+let previousBeat: Beat | undefined;
+let beatAnimation: Animation | undefined;
+
 async function readJson<T>(url: string): Promise<T> {
   const response = await fetch(url);
   const data = await response.json();
@@ -78,32 +102,34 @@ function drawScore() {
   const x = (time: number) => time / duration * width;
   const middle = height * 0.46;
   const bottom = height - 20;
-  context.fillStyle = "#242927";
+  const palette = getComputedStyle(document.documentElement);
+  const color = (name: string) => palette.getPropertyValue(name).trim();
+  context.fillStyle = color("--line");
   context.fillRect(0, middle, width, 1);
   context.fillRect(0, bottom, width, 1);
 
   const step = [2, 5, 10, 15, 30, 60, 120].find(value => x(value) >= 58) ?? 120;
   context.font = "10px monospace";
   for (let time = 0; time < duration; time += step) {
-    context.fillStyle = "#262c29";
+    context.fillStyle = color("--line");
     context.fillRect(x(time), 0, 1, bottom);
-    context.fillStyle = "#a0aaa1";
+    context.fillStyle = color("--muted");
     context.fillText(clockTime(time), x(time) + 4, height - 6);
   }
   states.forEach((event, index) => {
     if (event.state !== "lost") return;
     const end = states[index + 1]?.at_s ?? duration;
-    context.fillStyle = "#363b38";
+    context.fillStyle = color("--rest");
     context.fillRect(x(event.at_s), 0, x(end - event.at_s), bottom);
   });
   const markWidth = Math.max(1, Math.min(5, x(0.11)));
   for (const beat of audible) {
     const at = x(beat.target_s);
     const kickHeight = (middle - 9) * (beat.beat === 1 ? 0.9 : 0.57);
-    context.fillStyle = beat.beat === 1 ? "#cafa65" : "#729945";
+    context.fillStyle = color("--kick");
     context.fillRect(at, middle - kickHeight, markWidth, kickHeight);
     const tail = (bottom - middle - 6) * (0.23 + 0.77 * beat.brightness);
-    context.fillStyle = "#efab64";
+    context.fillStyle = color("--hat");
     context.fillRect(at, bottom - tail, markWidth, tail);
   }
 }
@@ -118,6 +144,21 @@ function updateStage(time: number) {
   const beat = state?.state === "locked"
     ? audible.findLast(entry => entry.target_s <= time && entry.target_s >= state.at_s)
     : undefined;
+  if (beat !== previousBeat) {
+    previousBeat = beat;
+    beatAnimation?.cancel();
+    if (beat && !audio.paused && !reduceMotion.matches) {
+      beatAnimation = cover.parentElement!.animate(
+        [{transform: "scale(" + (1.018 + beat.brightness * .035) + ")"}, {transform: "scale(1)"}],
+        {duration: Math.min(420, 52000 / beat.drum_bpm), easing: "ease-out"}
+      );
+    }
+  }
+  const activeCue = composition?.material.cues.findLastIndex(cue => cue.at_s <= time);
+  Array.from(cueButtons.children).forEach((button, index) => {
+    const current = String(index === activeCue);
+    if (button.getAttribute("aria-current") !== current) button.setAttribute("aria-current", current);
+  });
   const stateElement = element("state");
   const interruption = state?.reason === "gap" ? "断流" : state?.reason === "restart" ? "重启" : "";
   stateElement.textContent = state ? [lockLabels[state.state], interruption].filter(Boolean).join(" · ") : "等待素材";
@@ -142,7 +183,10 @@ function setPosition(time: number) {
 
 function updatePlayback() {
   const playing = !audio.paused && !audio.ended;
-  play.textContent = playing ? "暂停" : "播放";
+  if (hero.dataset.playing !== String(playing)) {
+    hero.dataset.playing = String(playing);
+    play.textContent = playing ? "暂停" : "播放";
+  }
   if (audioUrl && pendingSeek === null) {
     position = audio.currentTime;
     updateStage(position);
@@ -309,5 +353,7 @@ log.addEventListener("click", () => {
   save(url, "-events.json");
   window.setTimeout(() => URL.revokeObjectURL(url), 5000);
 });
+applyTheme();
+drawCover(cover);
 new ResizeObserver(drawScore).observe(canvas);
 void initialize();

@@ -1,89 +1,152 @@
 <!doctype html>
 <html lang="zh-CN">
   <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="color-scheme" content="dark">
-    <title>跳绳编曲台 · BeatDance</title>
-    <link rel="stylesheet" href="/studio.css">
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>BeatDance Studio · 跳绳编曲台</title>
+    <link rel="stylesheet" href="/studio.css" />
     <script type="module" src="/dist/studio.js"></script>
   </head>
   <body>
-    <div class="shell">
-      <header class="mast">
-        <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>BeatDance</div>
-        <p class="local"><span aria-hidden="true"></span>本机工作区</p>
-      </header>
-      <main>
-        <section class="heading">
-          <div>
-            <h1>跳绳编曲台</h1>
-            <p>跳绳快慢带动鼓速，挥腕强弱改变踩镲音色。</p>
+    <header class="mast">
+      <div class="wrap top">
+        <a class="brand" href="#main" aria-label="BeatDance 编曲台"
+          ><b aria-hidden="true"><i></i><i></i><i></i><i></i></b>BeatDance
+          <em>Studio</em></a
+        >
+        <div class="tools">
+          <span class="local">本机工作区</span
+          ><button
+            id="theme"
+            type="button"
+            aria-label="切换暗色主题"
+            aria-pressed="false"
+          >
+            <span class="theme-icon" aria-hidden="true">◐</span
+            ><span id="theme-label">暗色</span>
+          </button>
+        </div>
+      </div>
+    </header>
+    <main class="wrap" id="main">
+      <section class="heading">
+        <div>
+          <h1>跳绳编曲台<span class="brand-dot">.</span></h1>
+          <p>用跳跃控制鼓速，让挥腕改变音色。</p>
+        </div>
+        <div class="material">
+          <label for="material">演奏素材</label
+          ><select id="material" disabled>
+            <option>正在查找本地记录…</option>
+          </select>
+        </div>
+      </section>
+      <section class="hero" aria-labelledby="material-title">
+        <div class="aura" aria-hidden="true"></div>
+        <div class="cover" aria-hidden="true">
+          <canvas id="sculpture" width="750" height="510"></canvas>
+        </div>
+        <div class="hero-copy">
+          <div class="badges">
+            <span id="source">素材</span><span id="state">等待素材</span>
           </div>
-          <div class="material">
-            <label for="material">演奏素材</label>
-            <select id="material" disabled><option>正在查找本地记录…</option></select>
+          <h2 id="material-title">正在载入</h2>
+          <p id="activity"></p>
+          <div class="transport">
+            <button id="play" disabled>播放</button
+            ><output id="time">0:00 / 0:00</output>
           </div>
-        </section>
-        <div class="workspace">
-          <section class="stage panel" aria-labelledby="material-title">
-            <header class="stage-head">
-              <div class="material-heading">
-                <p id="source">素材</p>
-                <h2 id="material-title">正在载入</h2>
-                <p id="activity"></p>
-              </div>
-              <span id="state" class="state">等待素材</span>
-            </header>
-            <div class="instruments">
-              <section class="meter kick" aria-labelledby="kick-label">
-                <h3 id="kick-label">底鼓</h3>
-                <div class="readout"><span id="tempo">—</span><span>BPM</span></div>
-                <div class="beats" aria-hidden="true"><i>1</i><i>2</i><i>3</i><i>4</i></div>
-                <p id="bar">等待入拍</p>
-              </section>
-              <section class="meter hat" aria-labelledby="hat-label">
-                <h3 id="hat-label">踩镲</h3>
-                <div class="readout"><span id="brightness">—</span><span>%</span></div>
-                <progress id="tone-meter" max="100" value="0" aria-label="踩镲明亮度"></progress>
-                <p class="ends"><span>暗</span><span>亮</span></p>
-              </section>
+        </div>
+        <audio id="preview" hidden preload="auto"></audio>
+      </section>
+      <div class="desk">
+        <div class="tracks">
+          <section class="panel sequence">
+            <div class="section-head">
+              <h2>节拍时间线</h2>
+              <span id="summary"></span>
             </div>
-            <div id="timeline" class="timeline" aria-hidden="true">
-              <canvas id="score"></canvas>
-              <span id="cursor"></span>
-            </div>
-            <div class="transport">
-              <button id="play" type="button" disabled>播放</button>
-              <input id="seek" type="range" min="0" max="0" step="0.01" value="0" aria-label="播放进度" disabled>
-              <output id="time">0:00 / 0:00</output>
+            <div class="timeline" id="timeline">
+              <canvas id="score" aria-hidden="true"></canvas
+              ><span id="cursor" aria-hidden="true"></span>
+              <input
+                id="seek"
+                type="range"
+                min="0"
+                max="0"
+                step=".01"
+                value="0"
+                aria-label="播放进度"
+                disabled
+              />
             </div>
             <div id="cues" class="cues" aria-label="示例段落" hidden></div>
-            <audio id="preview" hidden preload="auto"></audio>
           </section>
-          <aside class="sidebar">
-            <section class="panel mix" aria-labelledby="mix-title">
-              <h2 id="mix-title">对照试听</h2>
-              <fieldset id="variants" disabled aria-labelledby="mix-title">
-                <label><input type="radio" name="variant" value="motion" checked><span><strong>跟随动作</strong><small>鼓速和音色随动作变化</small></span></label>
-                <label><input type="radio" name="variant" value="fixed-tempo"><span><strong>固定速度</strong><small>鼓速保持 120 BPM，试听音色变化</small></span></label>
-                <label><input type="radio" name="variant" value="fixed-tone"><span><strong>固定音色</strong><small>明亮度保持 50%，试听速度变化</small></span></label>
-              </fieldset>
-              <p id="summary" class="summary"></p>
+          <div class="meters">
+            <section class="panel meter">
+              <div class="section-head">
+                <h2><i class="swatch"></i>底鼓速度</h2>
+                <span id="bar"></span>
+              </div>
+              <div class="readout"><strong id="tempo">—</strong> BPM</div>
+              <div class="beats" aria-hidden="true">
+                <i>1</i><i>2</i><i>3</i><i>4</i>
+              </div>
             </section>
-            <section class="panel export" aria-labelledby="export-title">
-              <h2 id="export-title">导出</h2>
-              <button id="download" type="button" disabled>下载 WAV</button>
-              <button id="log" type="button" disabled>下载事件日志</button>
+            <section class="panel meter tone">
+              <div class="section-head">
+                <h2><i class="swatch"></i>踩镲明亮度</h2>
+                <span>暗 → 亮</span>
+              </div>
+              <div class="readout"><strong id="brightness">—</strong> %</div>
+              <progress
+                id="tone-meter"
+                max="100"
+                value="0"
+                aria-label="踩镲明亮度"
+              ></progress>
             </section>
-          </aside>
+          </div>
         </div>
-        <p id="status" class="status" role="status">正在读取素材。</p>
+        <aside class="panel mix">
+          <h2 id="mix-title">对照试听</h2>
+          <fieldset id="variants" aria-labelledby="mix-title" disabled>
+            <label
+              ><span class="mode-icon" aria-hidden="true">∿</span
+              ><span
+                ><strong>跟随动作</strong
+                ><small>鼓速与音色随动作变化</small></span
+              ><input type="radio" name="variant" value="motion" checked
+            /></label>
+            <label
+              ><span class="mode-icon" aria-hidden="true">Ⅱ</span
+              ><span
+                ><strong>固定速度</strong
+                ><small>保持 120 BPM，专听音色</small></span
+              ><input type="radio" name="variant" value="fixed-tempo"
+            /></label>
+            <label
+              ><span class="mode-icon" aria-hidden="true">≋</span
+              ><span
+                ><strong>固定音色</strong
+                ><small>保持 50% 明亮度，专听鼓速</small></span
+              ><input type="radio" name="variant" value="fixed-tone"
+            /></label>
+          </fieldset>
+          <div class="exports">
+            <button id="download" disabled>↓ 下载 WAV</button
+            ><button id="log" disabled>下载事件日志</button>
+          </div>
+        </aside>
+      </div>
+      <footer>
+        <p id="status" role="status">正在读取素材。</p>
         <details id="skips" hidden>
           <summary id="skip-heading">查看跳过的记录</summary>
           <ul id="skip-list"></ul>
         </details>
-      </main>
-    </div>
+      </footer>
+    </main>
   </body>
 </html>

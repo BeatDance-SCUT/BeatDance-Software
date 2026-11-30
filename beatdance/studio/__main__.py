@@ -16,6 +16,7 @@ ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/studio.css": ("studio.css", "text/css; charset=utf-8"),
     "/dist/studio.js": ("dist/studio.js", "text/javascript; charset=utf-8"),
+    "/dist/cover.js": ("dist/cover.js", "text/javascript; charset=utf-8"),
     "/dist/audio.js": ("dist/audio.js", "text/javascript; charset=utf-8"),
 }
 
