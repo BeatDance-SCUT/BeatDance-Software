@@ -12,6 +12,7 @@
   --tint-line: #baabf4;
   --kick: #7658de;
   --hat: #c36a40;
+  --melody: #288573;
   --rest: #dedce6;
   --shadow: 0 6px 24px #28244606;
   font-family:
@@ -32,6 +33,7 @@
   --tint-line: #725a9f;
   --kick: #b39aff;
   --hat: #f0ad84;
+  --melody: #6cdbbd;
   --rest: #333240;
   --shadow: none;
 }
@@ -369,12 +371,29 @@ select:disabled {
   gap: 10px;
   flex-wrap: wrap;
 }
+.score-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 9px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.score-legend .swatch {
+  margin-right: 5px;
+}
+.hat-key .swatch {
+  background: var(--hat);
+}
+.melody-key .swatch {
+  background: var(--melody);
+}
 .timeline {
   margin-top: 14px;
   position: relative;
   background: var(--soft);
   border-radius: 10px;
-  height: 104px;
+  height: 125px;
   overflow: hidden;
 }
 .timeline canvas {
@@ -549,6 +568,42 @@ progress::-webkit-progress-value {
 }
 .mix input {
   accent-color: var(--accent);
+}
+.mix .song-control {
+  grid-template-columns: 1fr auto;
+  margin-bottom: 13px;
+}
+.mix .song-control input {
+  appearance: none;
+  width: 34px;
+  height: 20px;
+  position: relative;
+  margin: 0;
+  border-radius: 20px;
+  border: 1px solid var(--muted);
+  background: var(--soft);
+  cursor: pointer;
+}
+.mix .song-control input::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.mix .song-control input:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.mix .song-control input:checked::before {
+  transform: translateX(14px);
+  background: var(--panel);
+}
+.mix .song-control input:disabled {
+  opacity: 0.5;
 }
 .exports {
   gap: 8px;

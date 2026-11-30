@@ -1,4 +1,4 @@
-"""Causal drum arrangement from the accepted IMU sample stream."""
+"""Causal music arrangement from the accepted IMU sample stream."""
 
 from collections import deque
 from dataclasses import asdict, dataclass
@@ -9,6 +9,7 @@ import numpy as np
 
 from ..counting import AXES, new_counter
 from ..waveform import MAX_PERIOD, MIN_PERIOD
+from .song import SONG, pitched_beat
 
 
 PRESET = "minimal-duo-v1"
@@ -36,7 +37,7 @@ def samples_from_frame(frame):
 
 
 class BeatClock:
-    """One arrangement's musical phase and precommitted note pairs."""
+    """One arrangement's musical phase and precommitted drum and pitch events."""
 
     def __init__(self, fixed_period=None, fixed_brightness=None):
         self.fixed_period = fixed_period
@@ -50,6 +51,17 @@ class BeatClock:
         if (cutoff is not None and self.beats and self.beats[-1]["target_s"] >= cutoff
                 and self.beats[-1]["cancelled_s"] is None):
             self.beats[-1]["cancelled_s"] = cutoff
+        if cutoff is not None:
+            # A beat already in flight can contain an eighth note after the
+            # lock is lost. Keep the plan and record the playback boundary.
+            for beat in reversed(self.beats):
+                if beat["target_s"] < cutoff - MAX_PERIOD:
+                    break
+                music = beat["music"]
+                if (beat["cancelled_s"] is None and "cutoff_s" not in music
+                        and any(note["end_s"] > cutoff for note in music["notes"])):
+                    music["cutoff_s"] = cutoff
+        self.phrase_bar = -1
         self.target = None
         self.last_target = None
         self.beat = 0
@@ -83,12 +95,14 @@ class BeatClock:
             return
         if self.beat == 0:
             self.bar += 1
+            self.phrase_bar += 1
         level = brightness if self.fixed_brightness is None else self.fixed_brightness
         self.beats.append({
             "span": span, "bar": self.bar, "beat": self.beat + 1,
             "target_s": self.target, "decided_s": now, "cancelled_s": None,
             "jump_spm": 60 / period, "drum_bpm": 60 / beat_period,
             "gyro_dps": gyro, "brightness": level,
+            "music": pitched_beat(self.phrase_bar, self.beat, self.target, beat_period),
             "notes": [
                 {"track": "kick", "velocity": 0.90 if self.beat == 0 else 0.69},
                 {"track": "hat", "velocity": 0.56 if self.beat % 2 == 0 else 0.47},
@@ -249,7 +263,7 @@ class RhythmReplay:
                     span["rate_hz"] = (span["samples"] - 1) / elapsed
             self.finished = True
         return {
-            "schema_version": 1, "preset": PRESET, "duration_s": self.now + TAIL,
+            "schema_version": 1, "preset": PRESET, "song": SONG, "duration_s": self.now + TAIL,
             "fixed_bpm": FIXED_BPM, "fixed_brightness": FIXED_BRIGHTNESS, "gyro_anchors_dps": GYRO_ANCHORS,
             "spans": self.spans, "states": self.states, "confirmations": self.confirmations,
             "variants": {name: clock.beats for name, clock in self.clocks.items()},

@@ -64,8 +64,13 @@
         <div class="tracks">
           <section class="panel sequence">
             <div class="section-head">
-              <h2>节拍时间线</h2>
+              <h2>编曲时间线</h2>
               <span id="summary"></span>
+            </div>
+            <div class="score-legend" aria-label="时间线图例">
+              <span><i class="swatch"></i>底鼓</span>
+              <span class="hat-key"><i class="swatch"></i>踩镲</span>
+              <span class="melody-key" id="melody-key" hidden><i class="swatch"></i>旋律</span>
             </div>
             <div class="timeline" id="timeline">
               <canvas id="score" aria-hidden="true"></canvas
@@ -134,6 +139,18 @@
               ><input type="radio" name="variant" value="fixed-tone"
             /></label>
           </fieldset>
+          <label class="song-control">
+            <span><strong id="song-label">旋律与和声</strong><small id="song-detail">C 大调</small></span>
+            <input
+              type="checkbox"
+              id="song"
+              role="switch"
+              aria-labelledby="song-label"
+              aria-describedby="song-detail"
+              checked
+              disabled
+            />
+          </label>
           <div class="exports">
             <button id="download" disabled>↓ 下载 WAV</button
             ><button id="log" disabled>下载事件日志</button>

@@ -1,4 +1,4 @@
-"""Regression coverage for deterministic, causal drum arrangement."""
+"""Regression coverage for deterministic, causal music arrangement."""
 
 from dataclasses import replace
 from statistics import median
@@ -38,14 +38,55 @@ class StudioTests(unittest.TestCase):
         self.assertTrue(section(31, 35))
         self.assertAlmostEqual(self.demo["spans"][0]["rate_hz"], 50)
 
-    def test_replay_never_retroactively_drums_when_a_prefix_is_extended(self):
+    def test_replay_keeps_scheduled_drums_and_pitches_when_a_prefix_is_extended(self):
         short = arrange(self.samples[:600])
         cutoff = self.samples[599].device_s
+        def planned_prefix(beats):
+            return [
+                {**beat, "music": {"chord": beat["music"]["chord"], "notes": beat["music"]["notes"]}}
+                for beat in beats if beat["target_s"] < cutoff
+            ]
+
         for variant, beats in self.demo["variants"].items():
-            prefix = [beat for beat in short["variants"][variant] if beat["target_s"] < cutoff]
-            self.assertEqual(prefix, [beat for beat in beats if beat["target_s"] < cutoff])
+            self.assertEqual(planned_prefix(short["variants"][variant]), planned_prefix(beats))
             self.assertTrue(all(beat["target_s"] - beat["decided_s"] >= MIN_LEAD - 1e-9 for beat in beats))
             self.assertTrue(all(len(beat["notes"]) == 2 for beat in beats))
+
+    def test_song_has_tonal_phrases_and_follows_each_mix_clock(self):
+        variants = self.demo["variants"]
+        self.assertEqual(self.demo["song"]["progression"], ["C", "G", "Am", "F", "C", "F", "G7", "C"])
+        self.assertEqual([beat["music"] for beat in variants["motion"]],
+                         [beat["music"] for beat in variants["fixed-tone"]])
+        for name, beats in variants.items():
+            with self.subTest(variant=name):
+                bars = [beat["music"]["chord"] for beat in beats[:32] if beat["beat"] == 1]
+                self.assertEqual(bars, self.demo["song"]["progression"])
+                for beat in beats:
+                    period = 60 / beat["drum_bpm"]
+                    lead = [note for note in beat["music"]["notes"] if note["track"] == "melody"]
+                    self.assertEqual(lead[0]["start_s"], beat["target_s"])
+                    for note in beat["music"]["notes"]:
+                        self.assertIn(note["midi"] % 12, {0, 2, 4, 5, 7, 9, 11})
+                        self.assertLess(note["start_s"], note["end_s"])
+                        self.assertLessEqual(note["end_s"], beat["target_s"] + period)
+                split = beats[1]["music"]["notes"]
+                self.assertAlmostEqual(split[1]["start_s"] - split[0]["start_s"], 30 / beats[1]["drum_bpm"])
+                self.assertEqual(next(n for n in beats[31]["music"]["notes"] if n["track"] == "melody")["midi"], 72)
+                self.assertFalse(any(
+                    note["start_s"] < 28 and min(beat["music"].get("cutoff_s", float("inf")), note["end_s"]) > 27
+                    for beat in beats if beat["cancelled_s"] is None for note in beat["music"]["notes"]
+                ))
+
+    def test_losing_lock_records_cutoff_without_changing_planned_notes(self):
+        clock = BeatClock()
+        clock.follow(0, 0.5, 0)
+        clock.schedule(0.42, 0, 0.5, 200, 0.5)
+        clock.schedule(0.91, 0, 0.5, 200, 0.5)
+        clock.stop(1.2)
+        beat = clock.beats[1]
+        self.assertIsNone(beat["cancelled_s"])
+        self.assertEqual(beat["music"]["cutoff_s"], 1.2)
+        self.assertEqual([note["start_s"] for note in beat["music"]["notes"]], [1.0, 1.25])
 
     def test_gap_and_reboot_relock_without_carrying_phase(self):
         first = self.samples[:300]
@@ -60,6 +101,7 @@ class StudioTests(unittest.TestCase):
             for span in result["spans"]:
                 first_beat = next(beat for beat in beats if beat["span"] == span["id"])
                 self.assertEqual(first_beat["beat"], 1)
+                self.assertEqual(first_beat["music"]["chord"], "C")
                 self.assertGreater(first_beat["target_s"], span["start_s"] + 1)
             self.assertTrue(all(not 6.2 < beat["target_s"] < 8 for beat in beats))
 

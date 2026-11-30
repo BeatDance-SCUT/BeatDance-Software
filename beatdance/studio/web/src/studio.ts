@@ -14,6 +14,7 @@ interface Material {
 interface Composition {
   material: Material;
   duration_s: number;
+  song?: {key: string};
   states: Array<{at_s: number; state: Lock; reason: string}>;
   variants: Record<Variant, Beat[]>;
   spans: Array<{rate_hz: number | null}>;
@@ -30,6 +31,7 @@ function element<T extends HTMLElement = HTMLElement>(id: string): T {
 const materialSelect = element<HTMLSelectElement>("material");
 const variants = element<HTMLFieldSetElement>("variants");
 const audio = element<HTMLAudioElement>("preview");
+const song = element<HTMLInputElement>("song");
 const play = element<HTMLButtonElement>("play");
 const download = element<HTMLButtonElement>("download");
 const log = element<HTMLButtonElement>("log");
@@ -53,6 +55,7 @@ let audioUrl: string | null = null;
 let materialRequest = 0;
 let mixRequest = 0;
 let animation = 0;
+let resumeAfterMix = false;
 
 const hero = document.querySelector<HTMLElement>(".hero")!;
 const cover = element<HTMLCanvasElement>("sculpture");
@@ -100,13 +103,13 @@ function drawScore() {
   const {width, height} = bounds;
   context.scale(scale, scale);
   const x = (time: number) => time / duration * width;
-  const middle = height * 0.46;
+  const showMelody = song.checked && Boolean(composition.song);
   const bottom = height - 20;
+  const lane = bottom / (showMelody ? 3 : 2);
   const palette = getComputedStyle(document.documentElement);
   const color = (name: string) => palette.getPropertyValue(name).trim();
   context.fillStyle = color("--line");
-  context.fillRect(0, middle, width, 1);
-  context.fillRect(0, bottom, width, 1);
+  for (let y = lane; y <= bottom + 0.01; y += lane) context.fillRect(0, y, width, 1);
 
   const step = [2, 5, 10, 15, 30, 60, 120].find(value => x(value) >= 58) ?? 120;
   context.font = "10px monospace";
@@ -125,12 +128,22 @@ function drawScore() {
   const markWidth = Math.max(1, Math.min(5, x(0.11)));
   for (const beat of audible) {
     const at = x(beat.target_s);
-    const kickHeight = (middle - 9) * (beat.beat === 1 ? 0.9 : 0.57);
+    const kickHeight = (lane - 7) * (beat.beat === 1 ? 0.9 : 0.57);
     context.fillStyle = color("--kick");
-    context.fillRect(at, middle - kickHeight, markWidth, kickHeight);
-    const tail = (bottom - middle - 6) * (0.23 + 0.77 * beat.brightness);
+    context.fillRect(at, lane - kickHeight, markWidth, kickHeight);
+    const tail = (lane - 6) * (0.23 + 0.77 * beat.brightness);
     context.fillStyle = color("--hat");
-    context.fillRect(at, bottom - tail, markWidth, tail);
+    context.fillRect(at, 2 * lane - tail, markWidth, tail);
+    if (showMelody && beat.music) {
+      context.fillStyle = color("--melody");
+      for (const note of beat.music.notes) {
+        if (note.track !== "melody") continue;
+        const end = Math.min(note.end_s, beat.music.cutoff_s ?? duration);
+        if (end - note.start_s < 0.012) continue;
+        const y = bottom - 5 - ((note.midi - 71) / 10) * (lane - 10);
+        context.fillRect(x(note.start_s), y, Math.max(1, x(end - note.start_s)), 3);
+      }
+    }
   }
 }
 
@@ -159,6 +172,11 @@ function updateStage(time: number) {
     const current = String(index === activeCue);
     if (button.getAttribute("aria-current") !== current) button.setAttribute("aria-current", current);
   });
+  const key = composition?.song?.key === "C major" ? "C 大调" : composition?.song?.key;
+  const songDetail = !key || !song.checked ? "仅底鼓与踩镲"
+    : beat?.music ? key + " · 当前和弦 " + beat.music.chord : key + " · 电钢琴与贝斯";
+  const songLabel = element("song-detail");
+  if (songDetail !== songLabel.textContent) songLabel.textContent = songDetail;
   const stateElement = element("state");
   const interruption = state?.reason === "gap" ? "断流" : state?.reason === "restart" ? "重启" : "";
   stateElement.textContent = state ? [lockLabels[state.state], interruption].filter(Boolean).join(" · ") : "等待素材";
@@ -214,9 +232,13 @@ async function playPreview() {
   }
 }
 
-async function loadMix(resume: boolean) {
+async function loadMix(keepPlaying = true) {
   if (!composition) return;
   const request = ++mixRequest;
+  resumeAfterMix = keepPlaying && (resumeAfterMix || (!audio.paused && !audio.ended));
+  const includeSong = song.checked && Boolean(composition.song);
+  song.disabled = !composition.song;
+  element("melody-key").hidden = !includeSong;
   const beats = composition.variants[variant];
   const duration = composition.duration_s;
   const offset = position;
@@ -231,20 +253,26 @@ async function loadMix(resume: boolean) {
   const frequency = rates.length ? (min === max ? min : min + "–" + max) + " Hz" : "采样率未知";
   element("summary").textContent = audible.length + " 拍 · " + composition.spans.length + " 段连续信号 · " + frequency;
   if (!audible.length) {
+    resumeAfterMix = false;
     status.textContent = "这一版没有形成可播放的连续节拍。可以下载事件日志查看寻拍过程。";
     return;
   }
-  status.textContent = "正在渲染底鼓与踩镲…";
+  status.textContent = includeSong ? "正在合成鼓点与旋律…" : "正在渲染底鼓与踩镲…";
   try {
-    const wav = await renderWav(beats, duration);
+    const wav = await renderWav(beats, duration, includeSong);
     if (request !== mixRequest) return;
     audioUrl = URL.createObjectURL(wav);
     audio.src = audioUrl;
     play.disabled = download.disabled = false;
     status.textContent = composition?.material.synthetic ? "当前为合成素材，可独立试听两种动作控制。" : "已就绪。";
+    const resume = resumeAfterMix;
+    resumeAfterMix = false;
     if (resume) await playPreview();
   } catch {
-    if (request === mixRequest) status.textContent = "音频渲染失败，可切换试听版本重试。";
+    if (request === mixRequest) {
+      resumeAfterMix = false;
+      status.textContent = "音频渲染失败，可切换试听版本重试。";
+    }
   }
 }
 
@@ -254,7 +282,9 @@ async function loadMaterial(id: string) {
   unloadAudio();
   composition = null;
   audible = [];
-  variants.disabled = log.disabled = true;
+  variants.disabled = log.disabled = song.disabled = true;
+  element("melody-key").hidden = true;
+  resumeAfterMix = false;
   cueButtons.hidden = true;
   element("summary").textContent = "";
   element("source").textContent = "素材";
@@ -331,8 +361,9 @@ async function initialize() {
 materialSelect.addEventListener("change", () => void loadMaterial(materialSelect.value));
 variants.addEventListener("change", (event) => {
   variant = (event.target as HTMLInputElement).value as Variant;
-  void loadMix(!audio.paused);
+  void loadMix();
 });
+song.addEventListener("change", () => void loadMix());
 play.addEventListener("click", () => {
   if (audio.paused) void playPreview();
   else audio.pause();
@@ -345,7 +376,7 @@ for (const event of ["playing", "pause", "timeupdate", "ended"]) {
   audio.addEventListener(event, updatePlayback);
 }
 download.addEventListener("click", () => {
-  if (audioUrl) save(audioUrl, "-" + variant + ".wav");
+  if (audioUrl) save(audioUrl, "-" + variant + (song.checked && composition?.song ? "-song.wav" : ".wav"));
 });
 log.addEventListener("click", () => {
   const blob = new Blob([JSON.stringify(composition, null, 2) + "\n"], {type: "application/json"});
