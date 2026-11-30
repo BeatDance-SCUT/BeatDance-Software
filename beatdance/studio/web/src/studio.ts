@@ -1,4 +1,4 @@
-import {drawCover} from "./cover.js";
+import {createLightField} from "./cover.js";
 import {renderWav, type Beat} from "./audio.js";
 
 type Variant = "motion" | "fixed-tempo" | "fixed-tone";
@@ -58,9 +58,8 @@ let animation = 0;
 let resumeAfterMix = false;
 
 const hero = document.querySelector<HTMLElement>(".hero")!;
-const cover = element<HTMLCanvasElement>("sculpture");
+const updateLightField = createLightField(element<HTMLCanvasElement>("sculpture"));
 const darkSystem = window.matchMedia("(prefers-color-scheme: dark)");
-const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 let preference: string | null = null;
 try { preference = localStorage.getItem("beatdance-theme"); } catch { /* Storage can be disabled. */ }
 function applyTheme() {
@@ -77,8 +76,6 @@ element("theme").addEventListener("click", () => {
   applyTheme();
 });
 darkSystem.addEventListener("change", applyTheme);
-let previousBeat: Beat | undefined;
-let beatAnimation: Animation | undefined;
 
 async function readJson<T>(url: string): Promise<T> {
   const response = await fetch(url);
@@ -157,16 +154,7 @@ function updateStage(time: number) {
   const beat = state?.state === "locked"
     ? audible.findLast(entry => entry.target_s <= time && entry.target_s >= state.at_s)
     : undefined;
-  if (beat !== previousBeat) {
-    previousBeat = beat;
-    beatAnimation?.cancel();
-    if (beat && !audio.paused && !reduceMotion.matches) {
-      beatAnimation = cover.parentElement!.animate(
-        [{transform: "scale(" + (1.018 + beat.brightness * .035) + ")"}, {transform: "scale(1)"}],
-        {duration: Math.min(420, 52000 / beat.drum_bpm), easing: "ease-out"}
-      );
-    }
-  }
+  updateLightField(time, beat, song.checked, time === 0 && audio.paused);
   const activeCue = composition?.material.cues.findLastIndex(cue => cue.at_s <= time);
   Array.from(cueButtons.children).forEach((button, index) => {
     const current = String(index === activeCue);
@@ -385,6 +373,5 @@ log.addEventListener("click", () => {
   window.setTimeout(() => URL.revokeObjectURL(url), 5000);
 });
 applyTheme();
-drawCover(cover);
 new ResizeObserver(drawScore).observe(canvas);
 void initialize();

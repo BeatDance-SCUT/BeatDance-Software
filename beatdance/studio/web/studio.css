@@ -216,62 +216,20 @@ select:disabled {
   overflow: hidden;
   border-radius: 22px;
   background:
-    radial-gradient(
-      ellipse at 78% 63%,
-      #6058be 0%,
-      #363670 26%,
-      transparent 61%
-    ),
-    linear-gradient(112deg, #181729, #242346 65%, #3c3271);
+    radial-gradient(ellipse at 81% 68%, #28334e, transparent 52%),
+    radial-gradient(ellipse at 72% 12%, #34304d, transparent 50%),
+    linear-gradient(110deg, #191824 14%, #20233a 60%, #182235);
   color: #fff;
   box-shadow: 0 10px 28px #221a4615;
 }
-.hero:before {
-  content: "";
+.light-field {
   position: absolute;
-  inset: 0;
-  z-index: -1;
-  background-image:
-    linear-gradient(#bdb7ed13 1px, transparent 1px),
-    linear-gradient(90deg, #bdb7ed13 1px, transparent 1px);
-  background-size: 36px 36px;
-  mask-image: linear-gradient(110deg, transparent, #000 75%);
-}
-.aura {
-  position: absolute;
-  right: 4%;
-  top: 10%;
-  width: 40%;
-  height: 75%;
-  border-radius: 50%;
-  background: radial-gradient(ellipse, #b19bff69, transparent 66%);
-  filter: blur(18px);
-}
-.cover {
-  position: absolute;
-  right: 3%;
+  right: 0;
   top: 0;
-  bottom: 0;
-  width: 42%;
-  display: grid;
-  place-items: center;
+  height: 100%;
+  width: 65%;
   pointer-events: none;
-}
-.cover canvas {
-  height: 116%;
-  max-width: 115%;
-  object-fit: contain;
-  position: absolute;
-  filter: drop-shadow(2px 14px 10px #06052666);
-  animation: orbit 13s ease-in-out infinite alternate;
-  animation-play-state: paused;
-}
-.hero[data-playing="true"] canvas {
-  animation-play-state: running;
-}
-.aura {
-  transform: scale(var(--pulse, 1));
-  transition: transform 0.22s ease-out;
+  mask-image: linear-gradient(90deg, transparent, black 19%);
 }
 .hero-copy {
   position: relative;
@@ -638,14 +596,6 @@ footer ul {
   padding-left: 18px;
   overflow-wrap: anywhere;
 }
-@keyframes orbit {
-  0% {
-    transform: translateY(2px) rotate(-4deg);
-  }
-  100% {
-    transform: translateY(-4px) rotate(5deg);
-  }
-}
 @keyframes enter {
   from {
     opacity: 0;
@@ -696,9 +646,6 @@ footer ul {
     animation: none !important;
     transition: none !important;
   }
-  .aura {
-    transform: none;
-  }
 }
 @media (max-width: 900px) {
   .wrap {
@@ -717,9 +664,6 @@ footer ul {
   .meters {
     gap: 8px;
   }
-  .cover {
-    right: 1%;
-  }
 }
 @media (max-width: 740px) {
   .desk {
@@ -734,9 +678,6 @@ footer ul {
   .hero-copy {
     padding: 23px;
     min-height: 207px;
-  }
-  .cover {
-    width: 42%;
   }
   .tools {
     gap: 10px;
@@ -768,20 +709,19 @@ footer ul {
     gap: 9px;
   }
   .hero-copy {
-    width: 71%;
-    padding: 20px 16px;
+    width: 100%;
+    min-height: 0;
+    padding: 20px 18px 92px;
   }
   .hero h2 {
     font-size: 26px;
   }
-  .cover {
-    width: 48%;
-    right: -7%;
-    top: -14%;
-  }
-  .cover canvas {
+  .light-field {
+    top: auto;
+    bottom: 0;
     width: 100%;
-    height: auto;
+    height: 88px;
+    mask-image: none;
   }
   .hero-copy > p {
     font-size: 12px;
