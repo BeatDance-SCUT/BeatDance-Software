@@ -1,0 +1,1 @@
+.\.venv\Scripts\python -m streamlit run infra_app.py
