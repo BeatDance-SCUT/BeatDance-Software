@@ -2,11 +2,23 @@
 
 采集页面新增大字“采集时间”，显示最近已保存样本的 CSV `time`、批次号和启动片段。录视频时先拍清屏幕，再连续拍动作，末尾再拍一次，便于粗对齐；约 0.5 秒的页面刷新周期及网络、渲染延迟不适合直接作为逐次动作真值，需结合明显动作校准。断流或停止时读数保留在最后样本。
 
+## 跳绳编曲台
+
+第 1 期可用本地跳绳记录或合成示例生成底鼓和踩镲，跟随拍灯试听动作版、固定速度版、固定音色版，并下载 WAV 和事件日志。
+
+```powershell
+npm --prefix beatdance/studio/web ci
+npm --prefix beatdance/studio/web run build
+.\.venv\Scripts\python -m beatdance.studio
+```
+
+在 Edge 或 Chrome 中打开 [本机编曲台](http://127.0.0.1:8765)。首次安装 Python 依赖见下文。前端构建后可离线使用。[第 1 期使用与验证](docs/iterations/第1期跳绳编曲使用与验证.md)
+
 ## 正式采集与算法工作台
 
 “视频复核”页支持选择本地视频、输入视频时刻与屏幕采集时间进行单点对齐（可选首尾两点校正漂移），并排同步播放视频和带计数事件的波形。支持慢放、按指定秒数步进、点击波形跳转、前后事件定位、人工疑似漏计／多计记录及 JSON／CSV 导出恢复；可下载独立 HTML 离线复核。详见 [视频复核操作](docs/INFRA.md#视频复核)。
 
-唯一正式入口 `infra_app.py` 提供七个页面：采集、数据、标注、实验、对比、视频复核、算法实验台：
+`infra_app.py` 是采集与算法工作台入口，提供采集、数据、标注、实验、对比、视频复核和算法实验台七个页面。
 
 ```powershell
 .\.venv\Scripts\python -m streamlit run infra_app.py
@@ -40,8 +52,9 @@ python -m venv .venv
 
 | 位置 | 内容 |
 | --- | --- |
-| `infra_app.py`、`infra/` | 唯一正式入口：采集、历史数据、标注、实验与视频复核 |
+| `infra_app.py`、`infra/` | 采集、历史数据、标注、实验与视频复核 |
 | `beatdance/counting.py` | Loss Longer 计数工厂和回放接口 |
+| `beatdance/studio/` | 跳绳编曲台、因果回放与 WAV 渲染 |
 | `beatdance/running_rhythm.py`、`beatdance/running_steps.py` | 右腕跑步步数和摆臂节律检测 |
 | `beatdance/` | UDP 接收、CSV 处理、信号分析和统一路径 |
 | `scripts/` | UDP 回放、质量检查及真值工具 |

@@ -88,6 +88,7 @@ class DeferredCounter:
         self._span = -1
         self._finished = False
         self.last_decisions = ()
+        self.last_hops = ()
         self._reset_span()
 
     def _reset_span(self):
@@ -102,7 +103,7 @@ class DeferredCounter:
     def push(self, time, ax, ay, az, gx, gy, gz, *, segment=0):
         if self._finished:
             raise RuntimeError("cannot push after finish")
-        hops = self.waveform.push(time, ax, ay, az, gx, gy, gz, segment=segment)
+        self.last_hops = tuple(self.waveform.push(time, ax, ay, az, gx, gy, gz, segment=segment))
         _, decisions = self.landings.push(time, ax, ay, az, gx, gy, gz, segment=segment)
         self.last_decisions = tuple(decisions)
         events = []
@@ -121,7 +122,7 @@ class DeferredCounter:
                                  if (candidate := self._candidate(decision)) is not None)
             self._pending.sort(key=lambda candidate: candidate.time_s)
 
-        for hop in hops:
+        for hop in self.last_hops:
             if hop.event_s is not None:
                 self._observe_wave(_Evidence(hop.event_s, True, True, period_s=hop.period_s), events)
             elif self._last_wave is not None and hop.period_s is None:

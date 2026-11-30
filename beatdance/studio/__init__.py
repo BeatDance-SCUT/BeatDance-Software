@@ -1,0 +1,1 @@
+"""Local BeatDance composition studio."""

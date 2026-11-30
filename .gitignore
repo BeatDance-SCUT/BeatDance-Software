@@ -9,6 +9,8 @@ __pycache__/
 Thumbs.db
 *.log
 .tmp/
+/beatdance/studio/web/node_modules/
+/beatdance/studio/web/dist/
 
 # New simulation/benchmark runs; the original baseline remains versioned.
 /results/simulations/
