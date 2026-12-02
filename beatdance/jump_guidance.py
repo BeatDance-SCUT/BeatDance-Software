@@ -1,4 +1,4 @@
-"""Fixed-tempo local drum playback driven by confirmed jump events."""
+"""Fixed-tempo local drum playback driven by confirmed landings."""
 
 from collections import deque
 from dataclasses import dataclass
@@ -12,10 +12,11 @@ from threading import Event, Lock, Thread
 from time import monotonic
 import wave
 
+from .running_steps import MAX_STEP_PERIOD, MIN_STEP_PERIOD
 from .waveform import MAX_PERIOD, MIN_PERIOD
 
 
-CALIBRATION_JUMPS = 10
+CALIBRATION_BEATS = 10
 INTERVAL_TOLERANCE = 0.15
 CHALLENGE_BPM = 10
 _AUDIO_OUTPUT = Lock()  # winsound playback is shared by all captures in this process.
@@ -29,32 +30,32 @@ class BeatPlan:
     natural_period: float
 
 
-class JumpGuidance:
-    def __init__(self, mode):
+class RhythmGuidance:
+    def __init__(self, mode, *, running=False):
         self.mode = mode
+        self._running = running
+        self._min_period, self._max_period = (MIN_STEP_PERIOD, MAX_STEP_PERIOD) if running else (MIN_PERIOD, MAX_PERIOD)
         self.plan = None
         self.status = "calibrating"
         self.error = None
         self._span = None
-        self._times = deque(maxlen=CALIBRATION_JUMPS)
+        self._times = deque(maxlen=CALIBRATION_BEATS)
         self._stop = Event()
         self._worker = None
 
-    def observe(self, events, span, device_time, received_at):
+    def observe(self, landing_times, span, device_time, received_at):
         if self.plan is not None:
             return
         if span != self._span:
             self._span = span
             self._times.clear()
-        for event in events:
-            if event.span != span:
-                continue
-            if self._times and not MIN_PERIOD <= event.time_s - self._times[-1] <= MAX_PERIOD:
+        for time_s in landing_times:
+            if self._times and not self._min_period <= time_s - self._times[-1] <= self._max_period:
                 self._times.clear()
-            self._times.append(event.time_s)
-        if self._times and device_time - self._times[-1] > MAX_PERIOD * 1.5:
+            self._times.append(time_s)
+        if self._times and device_time - self._times[-1] > self._max_period * 1.5:
             self._times.clear()
-        if len(self._times) < CALIBRATION_JUMPS:
+        if len(self._times) < CALIBRATION_BEATS:
             return
         intervals = [right - left for left, right in pairwise(self._times)]
         period = median(intervals)
@@ -76,7 +77,7 @@ class JumpGuidance:
         return {
             "guidance_mode": self.mode,
             "guidance_status": self.status,
-            "guidance_jumps": len(self._times),
+            "guidance_beats": len(self._times),
             "natural_bpm": plan.natural_bpm if plan else None,
             "target_bpm": plan.target_bpm if plan else None,
             "guidance_error": self.error,
@@ -95,7 +96,7 @@ class JumpGuidance:
 
             with TemporaryDirectory(prefix="beatdance-drum-") as directory:
                 cue = Path(directory) / "drum.wav"
-                write_drum_loop(cue, plan.target_bpm)
+                write_drum_loop(cue, plan.target_bpm, alternating=self._running)
                 first = plan.first_beat
                 now = monotonic()
                 if first < now:
@@ -122,18 +123,23 @@ class JumpGuidance:
             self.status = "error"
 
 
-def write_drum_loop(path, bpm):
+def write_drum_loop(path, bpm, *, alternating=False):
     rate = 44100
     frames = round(rate * 60 / bpm)
     hit_frames = min(frames, round(rate * 0.11))
     samples = bytearray()
+    weak_samples = bytearray()
     for index in range(hit_frames):
         t = index / rate
         envelope = min(1, t / 0.002, (hit_frames - 1 - index) / (rate * 0.008))
         phase = 2 * pi * (76 * t + 110 * 0.028 * (1 - exp(-t / 0.028)))
         drum = 0.76 * exp(-28 * t) * sin(phase) + 0.18 * exp(-125 * t) * sin(2 * pi * 1300 * t)
         samples.extend(pack("<h", round(32767 * envelope * drum)))
-    samples.extend(bytes(2 * (frames - hit_frames)))
+        if alternating:
+            weak_samples.extend(pack("<h", round(32767 * envelope * drum * 0.54)))
+    silence = bytes(2 * (frames - hit_frames))
     with wave.open(str(path), "wb") as output:
         output.setparams((1, 2, rate, 0, "NONE", "not compressed"))
-        output.writeframes(samples)
+        output.writeframes(samples + silence)
+        if alternating:
+            output.writeframes(weak_samples + silence)
