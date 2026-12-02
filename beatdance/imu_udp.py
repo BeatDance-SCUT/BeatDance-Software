@@ -19,6 +19,7 @@ from uuid import uuid4
 
 from .paths import DEFAULT_RECORDINGS
 from .counting import new_counter
+from .jump_guidance import JumpGuidance
 from .running_rhythm import MAX_GAP_SECONDS, RunningRhythmCounter
 
 UINT32 = 2**32
@@ -126,11 +127,15 @@ class UDPReceiver:
     """One device per capture; persist every accepted sample before displaying it."""
 
     def __init__(self, bind="0.0.0.0", port=5005, output_dir=DEFAULT_RECORDINGS, idle_timeout=60,
-                 *, capture_mode="jump-rope"):
+                 *, capture_mode="jump-rope", guidance_mode=None):
         if not 0 <= port <= 65535 or idle_timeout <= 0:
             raise ValueError("invalid receiver configuration")
         if capture_mode not in ("jump-rope", "running"):
             raise ValueError("invalid capture mode")
+        if guidance_mode is not None and (
+            capture_mode != "jump-rope" or guidance_mode not in ("maintain", "challenge")
+        ):
+            raise ValueError("invalid jump guidance mode")
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._arrivals = deque(maxlen=10000)
@@ -146,6 +151,7 @@ class UDPReceiver:
         self._error = None
         self._capture_mode = capture_mode
         self._counter = RunningRhythmCounter() if capture_mode == "running" else new_counter()
+        self._guidance = JumpGuidance(guidance_mode) if guidance_mode else None
         self._rhythm = None
         self._counting_error = None
         self._finished = False
@@ -180,6 +186,8 @@ class UDPReceiver:
                                    "Backward counters after 2 s silence start a new segment.",
                 "data_validation": "Software capture only; motion/labels require experiment validation.",
             }
+            if self._guidance is not None:
+                self._metadata["guidance_mode"] = guidance_mode
             self._write_metadata()
         except (OSError, ValueError):
             self._sock.close()
@@ -231,6 +239,8 @@ class UDPReceiver:
             if self._finished:
                 return
             self._finished = True
+            if self._guidance is not None:
+                self._guidance.stop()
             if self._counting_error is None and self._capture_mode == "jump-rope":
                 try:
                     self._counter.finish()
@@ -344,6 +354,8 @@ class UDPReceiver:
                                                 sample.gx, sample.gy, sample.gz, segment=self._segment)
                     if self._capture_mode == "running":
                         self._rhythm = update
+                    elif self._guidance is not None:
+                        self._guidance.observe(update, self._counter.waveform.span, record["time"], now)
                 except (ValueError, ArithmeticError) as exc:
                     algorithm = "Running Rhythm" if self._capture_mode == "running" else "Loss Longer"
                     self._counting_error = f"{algorithm}: {exc}"
@@ -370,6 +382,8 @@ class UDPReceiver:
                 }
             else:
                 metrics = {"jump_count": self._counter.count}
+                if self._guidance is not None:
+                    metrics.update(self._guidance.snapshot())
             return rows, {
                 **self._counts, **metrics, "running": running, "age": age,
                 "capture_mode": self._capture_mode,
