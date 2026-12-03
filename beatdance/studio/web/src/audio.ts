@@ -52,7 +52,7 @@ const drumLevels: Record<DrumTrack, number> = {
   kick: 0.75, hat: 0.50, rim: 0.48, clap: 0.47, snare: 0.53, wood: 0.48,
 };
 
-function percussion(context: OfflineAudioContext, duration: number, shape: (time: number, noise: number) => number) {
+function percussion(context: BaseAudioContext, duration: number, shape: (time: number, noise: number) => number) {
   const buffer = context.createBuffer(1, Math.ceil(duration * SAMPLE_RATE), SAMPLE_RATE);
   const samples = buffer.getChannelData(0);
   let seed = 20261203;
@@ -65,7 +65,7 @@ function percussion(context: OfflineAudioContext, duration: number, shape: (time
   return buffer;
 }
 
-function drumBuffers(context: OfflineAudioContext) {
+function drumBuffers(context: BaseAudioContext) {
   const kick = context.createBuffer(1, Math.ceil(KICK_LENGTH * SAMPLE_RATE), SAMPLE_RATE);
   const kickSamples = kick.getChannelData(0);
   for (let index = 0; index < kickSamples.length; index++) {
@@ -103,7 +103,7 @@ const timbres: Record<Voice, {partials: number[]; level: number}> = {
   grit: {partials: [0, 1, 0.58, 0.35, 0.22, 0.15, 0.09], level: 0.15},
 };
 
-function songVoices(context: OfflineAudioContext) {
+function songVoices(context: BaseAudioContext) {
   return Object.fromEntries(Object.entries(timbres).map(([track, {partials, level}]) => [
     track, {
       wave: context.createPeriodicWave(new Float32Array(partials.length), Float32Array.from(partials)),
@@ -121,7 +121,7 @@ export function pitchTiming(note: PitchedNote, cutoff: number, duration: number,
 }
 
 function playPitchedNote(
-  context: OfflineAudioContext,
+  context: BaseAudioContext,
   voice: {wave: PeriodicWave; level: number},
   note: PitchedNote,
   cutoff: number,
@@ -159,6 +159,32 @@ function playPitchedNote(
   oscillator.stop(end);
 }
 
+function playDrum(context: BaseAudioContext, drums: ReturnType<typeof drumBuffers>,
+                  note: DrumNote, at: number, brightness: number, destination: AudioNode) {
+  // Align the onset to the export grid so fractional-frame interpolation
+  // does not change the timbre of otherwise identical hits.
+  const onset = Math.round(at * SAMPLE_RATE) / SAMPLE_RATE;
+  const source = context.createBufferSource();
+  source.buffer = drums[note.track];
+  const gain = context.createGain();
+  gain.gain.value = note.velocity * drumLevels[note.track];
+  if (note.track === "hat") {
+    const bright = context.createBiquadFilter();
+    bright.type = "highshelf";
+    bright.frequency.value = 3400;
+    bright.gain.value = -24 + 24 * brightness;
+    const low = context.createBiquadFilter();
+    low.type = "highpass";
+    low.frequency.value = 1500;
+    source.connect(low).connect(bright).connect(gain);
+  } else {
+    source.connect(gain);
+  }
+  gain.connect(destination);
+  source.start(onset);
+  return source;
+}
+
 export function drumOnset(beat: Beat, note: DrumNote) {
   return beat.target_s + (note.offset_beats ?? 0) * 60 / beat.drum_bpm;
 }
@@ -167,34 +193,11 @@ export async function renderWav(beats: Beat[], duration: number, includeSong = t
   const context = new OfflineAudioContext(1, Math.ceil(duration * SAMPLE_RATE), SAMPLE_RATE);
   const drums = drumBuffers(context);
   const voices = includeSong ? songVoices(context) : null;
-  function playDrum(note: DrumNote, at: number, brightness: number) {
-    // Align the onset to the export grid so fractional-frame interpolation
-    // does not change the timbre of otherwise identical hits.
-    const onset = Math.round(at * SAMPLE_RATE) / SAMPLE_RATE;
-    const source = context.createBufferSource();
-    source.buffer = drums[note.track];
-    const gain = context.createGain();
-    gain.gain.value = note.velocity * drumLevels[note.track];
-    if (note.track === "hat") {
-      const bright = context.createBiquadFilter();
-      bright.type = "highshelf";
-      bright.frequency.value = 3400;
-      bright.gain.value = -24 + 24 * brightness;
-      const low = context.createBiquadFilter();
-      low.type = "highpass";
-      low.frequency.value = 1500;
-      source.connect(low).connect(bright).connect(gain);
-    } else {
-      source.connect(gain);
-    }
-    gain.connect(context.destination);
-    source.start(onset);
-  }
   for (const beat of beats) {
     if (beat.cancelled_s !== null) continue;
     for (const note of beat.notes) {
       const at = drumOnset(beat, note);
-      if (at < (beat.cutoff_s ?? duration)) playDrum(note, at, beat.brightness);
+      if (at < (beat.cutoff_s ?? duration)) playDrum(context, drums, note, at, beat.brightness, context.destination);
     }
     if (voices && beat.music) {
       for (const note of beat.music.notes) {
@@ -205,7 +208,7 @@ export async function renderWav(beats: Beat[], duration: number, includeSong = t
   }
   for (const cue of cues) {
     if (cue.cancelled_s !== null) continue;
-    if (cue.drum) playDrum(cue.drum, cue.at_s, 0.5);
+    if (cue.drum) playDrum(context, drums, cue.drum, cue.at_s, 0.5, context.destination);
     if (cue.note && voices) {
       playPitchedNote(context, voices[cue.note.voice ?? cue.note.track], cue.note, cue.cutoff_s ?? duration,
                       duration, cue.cutoff_s === undefined ? 0 : 0.10);
@@ -240,4 +243,61 @@ export async function renderWav(beats: Beat[], duration: number, includeSong = t
     view.setInt16(44 + index * frameSize, Math.round(clamped * (clamped < 0 ? 32768 : 32767)), true);
   }
   return new Blob([bytes], {type: "audio/wav"});
+}
+
+export class LiveAudio {
+  readonly context = new AudioContext({latencyHint: "interactive"});
+  private drums = drumBuffers(this.context);
+  private bus = this.newBus();
+  private scheduled = new Map<number, {at: number; end: number; nodes: AudioScheduledSourceNode[]}>();
+
+  private newBus() {
+    const bus = this.context.createGain();
+    bus.gain.value = 0.86;
+    bus.connect(this.context.destination);
+    return bus;
+  }
+
+  timing(windowTime: number) {
+    const {performanceTime = 0, contextTime = 0} = this.context.getOutputTimestamp?.() ?? {};
+    const timestamped = performanceTime > 0;
+    const offset = timestamped
+      ? contextTime - performanceTime / 1000
+      : this.context.currentTime - performance.now() / 1000 - this.context.baseLatency;
+    return {at: windowTime + offset, clock: timestamped ? "output-timestamp" : "estimated"};
+  }
+
+  play(seq: number, beat: Beat, at: number) {
+    const now = this.context.currentTime;
+    if (this.context.state !== "running" || at < now + 0.012 || at > now + 0.30) return false;
+    const nodes = beat.notes.map(note => playDrum(this.context, this.drums, note,
+      at + drumOnset(beat, note) - beat.target_s, beat.brightness, this.bus));
+    const end = Math.max(at, ...beat.notes.map(note => at + drumOnset(beat, note) - beat.target_s + .18));
+    this.scheduled.set(seq, {at, end, nodes});
+    for (const [key, group] of this.scheduled) if (group.end < now) this.scheduled.delete(key);
+    return true;
+  }
+
+  stop() {
+    const now = this.context.currentTime;
+    const bus = this.bus;
+    bus.gain.setValueAtTime(bus.gain.value, now);
+    bus.gain.linearRampToValueAtTime(0, now + .018);
+    const stopped = [...this.scheduled].flatMap(([seq, group]) => {
+      if (group.end <= now) return [];
+      group.nodes.forEach(node => node.stop(now + .018));
+      return [{seq, cancelled: group.at >= now}];
+    });
+    this.scheduled.clear();
+    this.bus = this.newBus();
+    window.setTimeout(() => bus.disconnect(), 30);
+    return stopped;
+  }
+
+  audition(brightness: number) {
+    if (this.context.state !== "running") return;
+    const at = this.context.currentTime + .03;
+    playDrum(this.context, this.drums, {track: "kick", velocity: .72}, at, brightness, this.bus);
+    playDrum(this.context, this.drums, {track: "hat", velocity: .60}, at, brightness, this.bus);
+  }
 }

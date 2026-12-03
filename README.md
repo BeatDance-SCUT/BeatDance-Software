@@ -12,7 +12,7 @@ npm --prefix beatdance/studio/web run build
 .\.venv\Scripts\python -m beatdance.studio
 ```
 
-在 Edge 或 Chrome 中打开 [本机编曲台](http://127.0.0.1:8765)。首次安装 Python 依赖见下文。前端构建后可离线使用。[第 1 期使用与验证](docs/iterations/第1期跳绳编曲使用与验证.md)
+在 Edge 或 Chrome 中打开 [本机编曲台](http://127.0.0.1:8765)。首次安装 Python 依赖见下文。前端构建后可离线使用。[第 1 期使用与验证](docs/iterations/Stage1.md)
 
 ## 正式采集与算法工作台
 

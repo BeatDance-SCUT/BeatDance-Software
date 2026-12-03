@@ -1,0 +1,93 @@
+"""SQLite journal for live takes and their browser scheduling receipts."""
+
+from contextlib import contextmanager
+import json
+from pathlib import Path
+import sqlite3
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS takes (
+    id TEXT PRIMARY KEY, started TEXT NOT NULL, status TEXT NOT NULL,
+    duration REAL NOT NULL DEFAULT 0, snapshot TEXT NOT NULL, capture TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS take_events (
+    take_id TEXT NOT NULL REFERENCES takes(id), seq INTEGER NOT NULL, kind TEXT NOT NULL,
+    at_s REAL NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(take_id, seq)
+);
+CREATE TABLE IF NOT EXISTS receipts (
+    take_id TEXT NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL,
+    PRIMARY KEY(take_id, seq, kind),
+    FOREIGN KEY(take_id, seq) REFERENCES take_events(take_id, seq)
+);
+"""
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+
+
+class Journal:
+    def __init__(self, home):
+        self.home = Path(home).resolve()
+        self.home.mkdir(parents=True, exist_ok=True)
+        self.path = self.home / "studio.sqlite3"
+        with self.connect() as db:
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version > 1:
+                raise ValueError("此作品库由更新的 Studio 创建。")
+            db.execute("PRAGMA journal_mode=WAL")
+            db.executescript(SCHEMA)
+            db.execute("PRAGMA user_version=1")
+            db.execute("UPDATE takes SET status='recoverable' WHERE status='recording'")
+
+    @contextmanager
+    def connect(self):
+        db = sqlite3.connect(self.path)
+        db.row_factory = sqlite3.Row
+        try:
+            with db:
+                db.execute("PRAGMA foreign_keys=ON")
+                yield db
+        finally:
+            db.close()
+
+    def start(self, take_id, started, snapshot, capture):
+        with self.connect() as db:
+            db.execute("INSERT INTO takes (id,started,status,snapshot,capture) VALUES (?,?,'recording',?,?)",
+                       (take_id, started, encode(snapshot), capture))
+
+    def append(self, take_id, events, duration):
+        with self.connect() as db:
+            db.executemany("INSERT INTO take_events VALUES (?,?,?,?,?)", [
+                (take_id, event["seq"], event["kind"], event["at_s"], encode(event))
+                for event in events
+            ])
+            db.execute("UPDATE takes SET duration=? WHERE id=?", (duration, take_id))
+
+    def finish(self, take_id, status, duration):
+        with self.connect() as db:
+            db.execute("UPDATE takes SET status=?,duration=? WHERE id=?", (status, duration, take_id))
+
+    def acknowledge(self, take_id, receipts):
+        with self.connect() as db:
+            db.executemany("""INSERT OR IGNORE INTO receipts
+                SELECT take_id, seq, ?, ? FROM take_events
+                WHERE take_id=? AND seq=? AND kind='beat'""", [
+                (receipt["kind"], encode(receipt), take_id, receipt["seq"]) for receipt in receipts
+            ])
+
+    def list_takes(self):
+        with self.connect() as db:
+            return [dict(row) for row in db.execute(
+                "SELECT id,started,status,duration,snapshot FROM takes ORDER BY started DESC")]
+
+    def take(self, take_id):
+        with self.connect() as db:
+            row = db.execute("SELECT * FROM takes WHERE id=?", (take_id,)).fetchone()
+            if row is None:
+                raise LookupError("找不到现场演奏。")
+            events = [json.loads(row[0]) for row in db.execute(
+                "SELECT payload FROM take_events WHERE take_id=? ORDER BY seq", (take_id,))]
+            receipts = [json.loads(row[0]) for row in db.execute(
+                "SELECT payload FROM receipts WHERE take_id=? ORDER BY rowid", (take_id,))]
+        return {**dict(row), "snapshot": json.loads(row["snapshot"]), "events": events, "receipts": receipts}

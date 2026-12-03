@@ -1,0 +1,41 @@
+let token = "";
+let opening: Promise<void> | undefined;
+
+export async function openSession() {
+  opening ??= fetch("/api/session").then(async response => {
+    if (!response.ok) throw new Error("无法连接本机服务。");
+    token = (await response.json()).token;
+  }).catch(error => {
+    opening = undefined;
+    throw error;
+  });
+  await opening;
+}
+
+export async function request<T>(url: string, payload?: object): Promise<T> {
+  await openSession();
+  const headers = {"X-Studio-Token": token, "Content-Type": "application/json"};
+  const response = await fetch(url, payload === undefined ? {headers}
+    : {method: "POST", headers, body: JSON.stringify(payload)});
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error ?? "无法完成操作。");
+  return data;
+}
+
+export function element<T extends HTMLElement = HTMLElement>(id: string): T {
+  return document.getElementById(id) as T;
+}
+
+export function download(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
+export const timeLabel = (seconds: number) => {
+  const rounded = Math.max(0, Math.floor(seconds));
+  return Math.floor(rounded / 60) + ":" + (rounded % 60).toString().padStart(2, "0");
+};

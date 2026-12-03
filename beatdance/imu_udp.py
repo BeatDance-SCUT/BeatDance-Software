@@ -18,13 +18,12 @@ import threading
 import time
 from uuid import uuid4
 
+from .packet_clock import PacketClock, REBOOT_THRESHOLD, UINT32
 from .paths import DEFAULT_RECORDINGS
 from .counting import new_counter
 from .jump_guidance import RhythmGuidance
 from .running_rhythm import MAX_GAP_SECONDS, RunningRhythmCounter
 
-UINT32 = 2**32
-REBOOT_THRESHOLD = 2**31
 DISCOVERY_PORT = 5006
 DISCOVERY_PROBE = re.compile(rb"BEATDANCE_DISCOVER_V1 ([0-9a-f]{8})")
 DISCOVERY_REPLY = b"BEATDANCE_RECEIVER_V1 "
@@ -155,9 +154,7 @@ class UDPReceiver:
         self._stop = threading.Event()
         self._arrivals = deque(maxlen=10000)
         self._owner = None
-        self._previous = None
-        self._elapsed_us = 0
-        self._segment = 0
+        self._packet_clock = PacketClock()
         self._last_receive = None
         self._heartbeat = time.monotonic()
         self._idle_timeout = idle_timeout
@@ -333,43 +330,22 @@ class UDPReceiver:
                 self._counts["ignored_device"] += 1
                 return
 
-            gap = 0
-
-            if self._previous is not None:
-                previous = self._previous
-
-                delta_seq = (sample.seq - previous.seq) % UINT32
-                delta_us = (sample.t_us - previous.t_us) % UINT32
-
-                # 两个计数器同时大幅倒退，且中间至少静默 2 秒，判为设备重启。
-                reboot = (
-                    sample.seq < previous.seq
-                    and sample.t_us < previous.t_us
-                    and delta_seq >= REBOOT_THRESHOLD
-                    and delta_us >= REBOOT_THRESHOLD
-                    and now - self._last_receive >= 2
-                )
-
-                if reboot:
-                    self._segment += 1
-                    self._running_span += 1
-                    self._elapsed_us = 0
-                    self._counts["restarts"] += 1
-
-                elif delta_seq == 0 or delta_seq >= REBOOT_THRESHOLD or not 0 < delta_us < REBOOT_THRESHOLD:
-                    self._counts["out_of_order"] += 1
-                    return
-
-                else:
-                    self._elapsed_us += delta_us
-                    if delta_us > round(MAX_GAP_SECONDS * 1e6):
-                        self._running_span += 1
-                    gap = delta_seq - 1
+            clock = self._packet_clock
+            segment, elapsed_us = clock.segment, clock.elapsed_us
+            gap = clock.accept(sample, now)
+            if gap is None:
+                self._counts["out_of_order"] += 1
+                return
+            if clock.segment != segment:
+                self._counts["restarts"] += 1
+                self._running_span += 1
+            elif clock.elapsed_us - elapsed_us > round(MAX_GAP_SECONDS * 1e6):
+                self._running_span += 1
 
             record = {
                 "host_s": pc_time,
-                "seg": self._segment,
-                "time": self._elapsed_us / 1e6,
+                "seg": clock.segment,
+                "time": clock.elapsed_us / 1e6,
                 "seq": sample.seq,
                 "t_us": sample.t_us,
                 "t_ms": sample.t_us // 1000,
@@ -385,7 +361,6 @@ class UDPReceiver:
             self._csv_file.flush()
 
             self._owner = sender_ip
-            self._previous = sample
             self._last_receive = now
             self._counts["packets"] += 1
             self._counts["gaps"] += gap
@@ -393,7 +368,7 @@ class UDPReceiver:
             if self._counting_error is None:
                 try:
                     update = self._counter.push(record["time"], sample.ax, sample.ay, sample.az,
-                                                sample.gx, sample.gy, sample.gz, segment=self._segment)
+                                                sample.gx, sample.gy, sample.gz, segment=clock.segment)
                     if self._capture_mode == "running":
                         self._rhythm = update
                         if self._guidance is not None:

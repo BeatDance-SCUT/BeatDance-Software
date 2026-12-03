@@ -1,0 +1,318 @@
+import {LiveAudio, renderWav, type Beat} from "./audio.js";
+import {download, element, openSession, request, timeLabel} from "./local.js";
+
+interface Source {ip: string; gyro_dps: number}
+interface Status {
+  controller: boolean;
+  controller_busy: boolean;
+  listen: [string, number] | null;
+  sources: Source[];
+  owner: string | null;
+  error: string | null;
+  id: string | null;
+  last_id: string | null;
+  state: string;
+  paused: boolean;
+  packets: number;
+  jitter_ms: number | null;
+  started_mono: number | null;
+  server_mono: number;
+  recovery_seconds: number;
+  saved?: string;
+}
+interface LiveEvent {
+  performance_id: string;
+  seq: number;
+  kind: string;
+  at_s: number;
+  target_mono?: number;
+  beat?: Beat;
+}
+interface Receipt {
+  seq: number;
+  kind: "scheduled" | "missed" | "cutoff";
+  at_s: number;
+  clock?: string;
+  audio_s?: number;
+  cancelled?: boolean;
+}
+interface Take {
+  id: string;
+  started: string;
+  status: string;
+  duration: number;
+  events: LiveEvent[];
+  receipts: Receipt[];
+}
+
+const client = crypto.randomUUID();
+const control = element<HTMLButtonElement>("take-control");
+const listen = element<HTMLButtonElement>("listen");
+const claim = element<HTMLButtonElement>("claim");
+const audition = element<HTMLButtonElement>("audition");
+const start = element<HTMLButtonElement>("start-take");
+const pause = element<HTMLButtonElement>("pause-take");
+const end = element<HTMLButtonElement>("end-take");
+const sources = element<HTMLSelectElement>("sources");
+const message = element("live-message");
+const preview = element<HTMLAudioElement>("take-preview");
+const lights = [...element("beat-lights").children];
+const states: Record<string, string> = {
+  waiting: "等待", seeking: "寻拍", locked: "锁拍", lost: "休止", paused: "暂停", ended: "已结束",
+};
+let ws: WebSocket | undefined;
+let audio: LiveAudio | undefined;
+let status: Status | undefined;
+let offset: number | undefined;
+let cursor = 0;
+let takeId = "";
+let activeAudioId = "";
+let desiredControl = false;
+let startKey: string | undefined;
+let shownLast: string | null = null;
+let previewUrl: string | undefined;
+const pending = new Map<string, Receipt[]>();
+
+async function synchronize() {
+  const samples: {delay: number; offset: number}[] = [];
+  for (let i = 0; i < 5; i++) {
+    const before = performance.now() / 1000;
+    const response = await request<{server_mono: number}>("/api/clock");
+    const after = performance.now() / 1000;
+    samples.push({delay: after - before, offset: response.server_mono - (before + after) / 2});
+  }
+  samples.sort((a, b) => a.delay - b.delay);
+  offset = samples[0].offset;
+}
+
+function send(action: string, more: object = {}) {
+  return request<Status>("/api/live/" + action, {client, ...more});
+}
+
+function notify(error: unknown) {
+  message.textContent = error instanceof Error ? error.message : String(error);
+}
+
+function record(id: string, receipt: Receipt) {
+  const rows = pending.get(id) ?? [];
+  rows.push(receipt);
+  pending.set(id, rows);
+}
+
+async function flushReceipts() {
+  for (const [id, rows] of pending) {
+    pending.delete(id);
+    try {
+      for (let i = 0; i < rows.length; i += 40) await send("receipts", {id, receipts: rows.slice(i, i + 40)});
+    } catch {
+      pending.set(id, [...rows, ...(pending.get(id) ?? [])]);
+    }
+  }
+}
+
+function stopAudio(at: number) {
+  for (const group of audio?.stop() ?? []) {
+    if (activeAudioId) record(activeAudioId, {...group, at_s: Math.max(0, at), kind: "cutoff"});
+  }
+  lights.forEach(light => light.classList.remove("active"));
+}
+
+function acceptEvent(event: LiveEvent, backlog: boolean) {
+  if (event.performance_id !== takeId) {
+    takeId = event.performance_id;
+    cursor = 0;
+  }
+  if (event.seq <= cursor) return;
+  cursor = event.seq;
+  if (event.kind === "cutoff" && activeAudioId === event.performance_id) stopAudio(event.at_s);
+  if (!event.beat || event.kind !== "beat" || event.target_mono === undefined) return;
+  const beat = event.beat;
+  if (!backlog && event.performance_id === status?.id) {
+    element("live-tempo").textContent = Math.round(beat.drum_bpm).toString();
+    element<HTMLMeterElement>("live-tone").value = beat.brightness;
+    lights.forEach((light, index) => light.classList.toggle("active", index + 1 === beat.beat));
+  }
+  if (backlog || !status?.controller || status.id !== event.performance_id) return;
+  const timing = offset === undefined ? undefined : audio?.timing(event.target_mono - offset);
+  activeAudioId = event.performance_id;
+  const scheduled = timing && (audio?.play(event.seq, beat, timing.at) ?? false);
+  record(event.performance_id, {seq: event.seq, kind: scheduled ? "scheduled" : "missed",
+    at_s: beat.target_s, clock: timing?.clock, audio_s: timing?.at});
+}
+
+function update(next: Status) {
+  if (status?.controller && (!next.controller || next.id !== status.id)) {
+    stopAudio(next.server_mono - (status.started_mono ?? next.server_mono));
+  }
+  status = next;
+  const online = Boolean(ws && ws.readyState === WebSocket.OPEN);
+  element("live-connection").textContent = online ? "本机已连接" : "正在重连";
+  element("live-state").textContent = states[next.state] ?? next.state;
+  element("control-status").textContent = next.controller ? "本页可演奏和发声。"
+    : next.controller_busy ? "另一标签页持有控制，本页只读。" : "取得控制后可以试音、认领和录制。";
+  control.disabled = !online || next.controller_busy;
+  listen.disabled = !next.controller || !!next.id;
+  claim.disabled = !next.controller || !!next.id || !next.sources.length;
+  audition.disabled = !next.controller || !!next.id;
+  start.disabled = !next.controller || !!next.id || !next.sources.some(source => source.ip === next.owner);
+  pause.disabled = end.disabled = !next.controller || !next.id;
+  pause.textContent = next.paused ? "继续" : "暂停";
+  const current = sources.value;
+  const ids = next.sources.map(source => source.ip);
+  const optionIds = [...sources.options].map(option => option.value);
+  if (ids.join() !== optionIds.join()) {
+    sources.replaceChildren(...ids.map(ip => new Option(ip, ip)));
+    if (ids.includes(current)) sources.value = current;
+    else if (next.owner && ids.includes(next.owner)) sources.value = next.owner;
+  }
+  const selected = next.sources.find(source => source.ip === sources.value);
+  element("device-motion").textContent = selected
+    ? (next.owner === selected.ip ? "已认领 · " : "") + Math.round(selected.gyro_dps) + " °/s"
+    : next.listen ? "监听 " + next.listen.join(":") + " · 等待样本" : "尚未监听 UDP。";
+  element("take-detail").textContent = next.id
+    ? timeLabel(next.server_mono - (next.started_mono ?? next.server_mono)) + " · " + next.packets
+      + " 个样本 · 接收抖动 " + next.jitter_ms + " ms"
+    : next.owner ? "已认领 " + next.owner : "等待设备认领。";
+  if (next.state !== "locked") {
+    element("live-tempo").textContent = "—";
+    lights.forEach(light => light.classList.remove("active"));
+  }
+  if (next.last_id && next.last_id !== shownLast) {
+    shownLast = next.last_id;
+    void loadTakes().catch(notify);
+  }
+  if (next.error) notify(next.error);
+}
+
+async function connect() {
+  await openSession();
+  const url = new URL("/api/stream", location.href);
+  url.protocol = "ws:";
+  url.searchParams.set("client", client);
+  url.searchParams.set("id", takeId);
+  url.searchParams.set("since", String(cursor));
+  const connection = new WebSocket(url);
+  ws = connection;
+  connection.onopen = () => {
+    if (desiredControl) void send("control").then(update).catch(notify);
+  };
+  connection.onmessage = event => {
+    const packet = JSON.parse(event.data) as {status: Status; events: LiveEvent[]; backlog: boolean};
+    update(packet.status);
+    for (const item of packet.events) acceptEvent(item, packet.backlog);
+  };
+  connection.onclose = () => {
+    if (status) {
+      stopAudio(status.server_mono - (status.started_mono ?? status.server_mono));
+      update({...status, controller: false});
+    }
+    setTimeout(() => void connect().catch(notify), 750);
+  };
+}
+
+async function useAudio() {
+  audio ??= new LiveAudio();
+  await audio.context.resume();
+  if (audio.context.state !== "running") throw new Error("无法启用声音，请检查浏览器和输出设备。");
+}
+
+function handle(action: () => Promise<unknown>) {
+  return () => {
+    message.textContent = "";
+    void action().catch(notify);
+  };
+}
+
+control.onclick = handle(async () => {
+  await useAudio();
+  await synchronize();
+  update(await send("control"));
+  desiredControl = true;
+});
+element<HTMLFormElement>("listener-form").onsubmit = event => {
+  event.preventDefault();
+  handle(async () => update(await send("listen", {bind: element<HTMLInputElement>("bind").value.trim(),
+    port: element<HTMLInputElement>("port").valueAsNumber})))();
+};
+claim.onclick = handle(async () => update(await send("claim", {ip: sources.value})));
+audition.onclick = handle(async () => {
+  await useAudio();
+  audio?.audition(.6);
+});
+start.onclick = handle(async () => {
+  await useAudio();
+  startKey ??= crypto.randomUUID();
+  update(await send("start", {id: startKey}));
+  startKey = undefined;
+});
+pause.onclick = handle(async () => {
+  if (!status?.id) return;
+  if (status.paused) await useAudio();
+  else stopAudio(status.server_mono - (status.started_mono ?? status.server_mono));
+  update(await send(status.paused ? "resume" : "pause", {id: status.id}));
+});
+end.onclick = handle(async () => {
+  if (!status?.id) return;
+  stopAudio(status.server_mono - (status.started_mono ?? status.server_mono));
+  const saved = await send("end", {id: status.id});
+  await flushReceipts();
+  update(saved);
+  message.textContent = "现场演奏已保存。";
+  await loadTakes();
+});
+element<HTMLButtonElement>("stage-mode").onclick = handle(async () => {
+  if (document.fullscreenElement) await document.exitFullscreen();
+  else await document.querySelector(".live-stage")?.requestFullscreen();
+});
+
+async function loadTakes() {
+  const takes = await request<Take[]>("/api/takes");
+  const list = element("take-list");
+  list.replaceChildren();
+  for (const take of takes.filter(take => take.status !== "recording")) {
+    const row = document.createElement("div");
+    row.className = "take-row";
+    const label = document.createElement("span");
+    label.textContent = new Date(take.started).toLocaleString() + " · " + timeLabel(take.duration)
+      + (take.status === "recoverable" ? " · 可恢复草稿" : "");
+    const play = document.createElement("button");
+    play.textContent = "回听";
+    play.onclick = handle(async () => {
+      if (status?.id) throw new Error("请先结束当前演奏。");
+      const detail = await request<Take>("/api/takes/" + take.id);
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      previewUrl = URL.createObjectURL(await renderWav(playedBeats(detail), Math.max(.05, detail.duration), false));
+      preview.src = previewUrl;
+      preview.hidden = false;
+      await preview.play();
+    });
+    const log = document.createElement("button");
+    log.textContent = "事件与回执";
+    log.onclick = handle(async () => {
+      const detail = await request<Take>("/api/takes/" + take.id);
+      download(new Blob([JSON.stringify(detail, null, 2)], {type: "application/json"}), "BeatDance-" + take.id + ".json");
+    });
+    row.append(label, play, log);
+    list.append(row);
+  }
+  if (!list.childElementCount) list.textContent = "保存演奏后可在这里回听。";
+}
+
+function playedBeats(take: Take) {
+  const scheduled = new Set(take.receipts.filter(row => row.kind === "scheduled").map(row => row.seq));
+  const cutoffs = new Map(take.receipts.filter(row => row.kind === "cutoff").map(row => [row.seq, row]));
+  return take.events.flatMap(event => {
+    if (!event.beat || !scheduled.has(event.seq)) return [];
+    const cutoff = cutoffs.get(event.seq);
+    return cutoff?.cancelled ? [] : [{...event.beat, cutoff_s: cutoff?.at_s}];
+  });
+}
+
+void connect().catch(notify);
+void loadTakes().catch(notify);
+setInterval(() => void flushReceipts(), 350);
+setInterval(() => { if (status?.controller) void synchronize().catch(notify); }, 12_000);
+window.addEventListener("pagehide", () => {
+  stopAudio((status?.server_mono ?? 0) - (status?.started_mono ?? 0));
+  ws?.close();
+});

@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>现场演奏 · BeatDance Studio</title>
+  <link rel="stylesheet" href="/studio.css">
+  <link rel="stylesheet" href="/session.css">
+  <script type="module" src="/dist/session.js"></script>
+</head>
+<body class="session-page">
+  <a class="skip-link" href="#main">跳到内容</a>
+  <header class="mast">
+    <div class="wrap top">
+      <a class="brand" href="/"><b aria-hidden="true"><i></i><i></i><i></i><i></i></b>BeatDance <em>Studio</em></a>
+      <nav aria-label="工作区"><a href="/">素材编曲</a> <a href="/live" aria-current="page">现场演奏</a></nav>
+    </div>
+  </header>
+  <main class="wrap" id="main">
+    <section class="heading">
+      <div><h1>现场演奏<span class="brand-dot">.</span></h1><p>认领腕带，让每次跳跃推进鼓曲。</p></div>
+      <button type="button" id="stage-mode">舞台模式</button>
+    </section>
+    <div class="session-grid">
+      <section class="stage live-stage" aria-label="演奏舞台">
+        <div class="stage-content">
+          <div class="badges"><span id="live-connection">正在连接</span><span id="live-state">等待</span></div>
+          <output class="live-bpm" id="live-tempo">—</output>
+          <span class="live-unit">BPM</span>
+          <div id="beat-lights" class="beat-lights" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+          <label for="live-tone">音色亮度</label>
+          <meter id="live-tone" min="0" max="1" value="0"></meter>
+        </div>
+      </section>
+      <section class="panel session-panel" aria-labelledby="devices-title">
+        <h2 id="devices-title">设备中心</h2>
+        <p id="control-status">正在检查控制权。</p>
+        <button type="button" id="take-control">取得演奏控制</button>
+        <form id="listener-form">
+          <div class="form-row">
+            <label>本机网卡 IPv4 <input id="bind" value="127.0.0.1" required></label>
+            <label>UDP 端口 <input id="port" type="number" value="5005" min="1" max="65535" required></label>
+          </div>
+          <button type="submit" id="listen">开始监听</button>
+        </form>
+        <p class="hint">实物腕带使用电脑的 Wi-Fi IPv4。挥动腕带后从列表认领来源。</p>
+        <label for="sources">在线来源</label><select id="sources"></select>
+        <p id="device-motion">正在等待样本。</p>
+        <div class="button-row"><button type="button" id="claim">认领腕带</button><button type="button" id="audition">试音</button></div>
+      </section>
+    </div>
+    <section class="panel session-panel live-transport" aria-labelledby="take-title">
+      <div>
+        <h2 id="take-title">演奏录制</h2>
+        <p id="take-detail">等待设备认领。</p>
+      </div>
+      <div class="button-row">
+        <button type="button" id="start-take" class="primary">开始演奏</button>
+        <button type="button" id="pause-take">暂停</button>
+        <button type="button" id="end-take">结束并保存</button>
+      </div>
+    </section>
+    <p id="live-message" class="session-message" role="status"></p>
+    <section class="panel session-panel" aria-labelledby="takes-title">
+      <h2 id="takes-title">现场记录</h2>
+      <div id="take-list"></div>
+      <audio id="take-preview" controls hidden></audio>
+    </section>
+  </main>
+</body>
+</html>
