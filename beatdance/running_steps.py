@@ -4,6 +4,8 @@ from math import exp, hypot, isfinite
 
 
 MAX_GAP_SECONDS = 0.20
+MIN_STEP_PERIOD = 0.23
+MAX_STEP_PERIOD = 0.58
 
 
 class RunningCounter:
@@ -50,9 +52,9 @@ class RunningCounter:
         self.peak = None
         if self.recent:
             interval = onset - self.recent[-1]
-            if interval < 0.23:
+            if interval < MIN_STEP_PERIOD:
                 return []
-            if interval > 0.58:
+            if interval > MAX_STEP_PERIOD:
                 self.running = False
                 self.recent.clear()
         self.recent.append(onset)

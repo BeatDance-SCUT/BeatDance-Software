@@ -1,0 +1,10 @@
+{
+  "name": "beatdance-studio",
+  "private": true,
+  "scripts": {
+    "build": "tsc"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3"
+  }
+}

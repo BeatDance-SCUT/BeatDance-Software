@@ -11,6 +11,7 @@ import streamlit as st
 
 from beatdance.imu_udp import UDPReceiver
 from beatdance.capture_clock import render_capture_clock
+from beatdance.jump_guidance import CALIBRATION_BEATS
 from beatdance.paths import PROJECT_ROOT
 from beatdance.recordings import (
     CANONICAL_ACCELERATION, CANONICAL_GYRO, RUNNING_EVENTS_FILE,
@@ -147,13 +148,18 @@ def capture_page(store):
         participant = st.text_input("匿名参与者", disabled=running)
         mode = st.selectbox("采集模式", ("jump-rope", "running"),
                             format_func={"jump-rope": "跳绳", "running": "跑步"}.get, disabled=running)
+        guidance = st.radio("鼓点模式", ("保持", "挑战"), horizontal=True, disabled=running)
+        st.caption("开始采集后先自然跳或跑。前 10 次稳定落地用于估速。保持沿用估计速度，挑战加 10 BPM。")
         activity = st.text_input("动作标签（可选）", placeholder="默认使用采集模式", disabled=running)
         placement = st.text_input("佩戴位置与方向", disabled=running)
         notes = st.text_area("实验条件与备注", disabled=running)
         st.caption("跑步摆频使用右腕 IMU 的 gy 轴，佩戴方向需与开发录制一致。")
         start = st.form_submit_button("开始采集", disabled=running)
     if start:
-        new_receiver = UDPReceiver(bind, int(port), output_dir=store.recordings, capture_mode=mode)
+        new_receiver = UDPReceiver(
+            bind, int(port), output_dir=store.recordings, capture_mode=mode,
+            guidance_mode={"保持": "maintain", "挑战": "challenge"}[guidance],
+        )
         try:
             new_receiver.set_labels(participant, activity.strip() or mode, f"佩戴：{placement}\n{notes}")
             new_receiver.start()
@@ -180,6 +186,16 @@ def capture_page(store):
                 swing_rate.metric("右臂摆频（圈/分）", format_rate(state["swings_per_min"]))
             else:
                 st.metric("Loss Longer 累计计数", state["jump_count"])
+            if "guidance_status" in state:
+                status = state["guidance_status"]
+                unit = "步" if state["capture_mode"] == "running" else "跳"
+                if status == "calibrating":
+                    st.info(f'正在寻找稳定节奏 · {state["guidance_beats"]}/{CALIBRATION_BEATS} {unit}')
+                elif status == "error":
+                    st.error(f'鼓点播放失败：{state["guidance_error"]}')
+                elif status in ("scheduled", "playing"):
+                    message = "预计下次落地接入" if status == "scheduled" else "正在播放"
+                    st.info(f'鼓点{message} · 自然 {state["natural_bpm"]:.1f} BPM → 目标 {state["target_bpm"]:.1f} BPM')
             if state["counting_error"]:
                 st.error(state["counting_error"])
             st.json(state)

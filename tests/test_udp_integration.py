@@ -15,7 +15,7 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from beatdance.imu_udp import RAW_COLUMNS, UINT32, UDPReceiver, parse_packet, read_capture_rows
+from beatdance.imu_udp import DISCOVERY_PORT, RAW_COLUMNS, UINT32, UDPReceiver, parse_packet, read_capture_rows
 from beatdance.recordings import normalize_frame, rows_to_frame, save_analysis
 
 
@@ -101,6 +101,33 @@ class CaptureTests(unittest.TestCase):
         # Stopping must release the port immediately.
         replacement = UDPReceiver(*receiver.address, output_dir=self.output)
         replacement.stop()
+
+    def test_discovery_returns_active_data_endpoint_and_supports_rediscovery(self):
+        first = self.receiver()
+        replacement = self.receiver(start=False)
+        self.assertNotEqual(first.address, replacement.address)
+        discovery = ("127.0.0.1", DISCOVERY_PORT)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as device:
+            device.settimeout(2)
+            device.sendto(b"BEATDANCE_DISCOVER_V1 f12a3456", discovery)
+            self.assertEqual(device.recvfrom(128), (b"BEATDANCE_RECEIVER_V1 f12a3456", first.address))
+            rows, state = first.snapshot()
+            self.assertEqual(rows, [])
+            self.assertIsNone(state["owner"])
+
+            device.sendto(b"BEATDANCE_DISCOVER_V1 f12a3457", first.address)
+            self.assertEqual(device.recvfrom(128), (b"BEATDANCE_RECEIVER_V1 f12a3457", first.address))
+            device.sendto(packet(), first.address)
+            self.assertEqual(wait_for(first, "packets", 1)["invalid"], 0)
+
+            first.stop()
+            replacement.start()
+            device.sendto(b"BEATDANCE_DISCOVER_V1 f12a3458", discovery)
+            reply, endpoint = device.recvfrom(128)
+            self.assertEqual(reply, b"BEATDANCE_RECEIVER_V1 f12a3458")
+            self.assertEqual(endpoint, replacement.address)
+            device.sendto(packet(seq=1), endpoint)
+            self.assertEqual(wait_for(replacement, "packets", 1)["invalid"], 0)
 
     def test_second_sender_is_ignored_after_owner_lock(self):
         receiver = self.receiver(False)

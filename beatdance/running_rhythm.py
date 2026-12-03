@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from math import hypot, isfinite
 from statistics import median
 
-from .running_steps import MAX_GAP_SECONDS, RunningCounter
+from .running_steps import MAX_GAP_SECONDS, MAX_STEP_PERIOD, MIN_STEP_PERIOD, RunningCounter
 
 
 ALGORITHM_ID = "running_rhythm"
@@ -51,7 +51,7 @@ class RunningRhythmCounter:
         self.last = self.gy = self.segment = None
         self.negative = False
         self.crossing = self.impact = self.candidate = self.pending = None
-        self.step_rate = Rate(0.23, 0.58)
+        self.step_rate = Rate(MIN_STEP_PERIOD, MAX_STEP_PERIOD)
         self.arm_rate = Rate(0.46, 1.16)
 
     def _arm(self, t, gy):

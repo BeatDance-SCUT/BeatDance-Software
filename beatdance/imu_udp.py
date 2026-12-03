@@ -12,6 +12,7 @@ import json
 import math
 from pathlib import Path
 import re
+import select
 import socket
 import threading
 import time
@@ -19,10 +20,14 @@ from uuid import uuid4
 
 from .paths import DEFAULT_RECORDINGS
 from .counting import new_counter
+from .jump_guidance import RhythmGuidance
 from .running_rhythm import MAX_GAP_SECONDS, RunningRhythmCounter
 
 UINT32 = 2**32
 REBOOT_THRESHOLD = 2**31
+DISCOVERY_PORT = 5006
+DISCOVERY_PROBE = re.compile(rb"BEATDANCE_DISCOVER_V1 ([0-9a-f]{8})")
+DISCOVERY_REPLY = b"BEATDANCE_RECEIVER_V1 "
 RAW_COLUMNS = [
     "host_s", "seg", "time", "seq", "t_us", "t_ms",
     "ax", "ay", "az", "gx", "gy", "gz",
@@ -31,6 +36,19 @@ RAW_COLUMNS = [
 
 def utc_now():
     return datetime.now(timezone.utc).isoformat()
+
+
+def bind_udp_socket(bind, port):
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        sock.bind((bind, port))
+        sock.setblocking(False)
+        return sock
+    except OSError:
+        sock.close()
+        raise
 
 def read_capture_rows(path, max_rows=30000):
     """Read complete rows from the CSV tail without scanning a long recording.
@@ -126,11 +144,13 @@ class UDPReceiver:
     """One device per capture; persist every accepted sample before displaying it."""
 
     def __init__(self, bind="0.0.0.0", port=5005, output_dir=DEFAULT_RECORDINGS, idle_timeout=60,
-                 *, capture_mode="jump-rope"):
+                 *, capture_mode="jump-rope", guidance_mode=None):
         if not 0 <= port <= 65535 or idle_timeout <= 0:
             raise ValueError("invalid receiver configuration")
         if capture_mode not in ("jump-rope", "running"):
             raise ValueError("invalid capture mode")
+        if guidance_mode not in (None, "maintain", "challenge"):
+            raise ValueError("invalid guidance mode")
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._arrivals = deque(maxlen=10000)
@@ -146,18 +166,16 @@ class UDPReceiver:
         self._error = None
         self._capture_mode = capture_mode
         self._counter = RunningRhythmCounter() if capture_mode == "running" else new_counter()
+        self._guidance = RhythmGuidance(guidance_mode, running=capture_mode == "running") if guidance_mode else None
+        self._running_span = 0
         self._rhythm = None
         self._counting_error = None
         self._finished = False
         self._csv_file = None
         self._thread = None
-        self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._discovery_sock = None
+        self._sock = bind_udp_socket(bind, port)
         try:
-            # Do not share the UDP port with another dashboard/plotter.
-            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
-                self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-            self._sock.bind((bind, port))
-            self._sock.settimeout(0.2)
             stamp = datetime.now(timezone.utc)
             self.capture_id = stamp.strftime("%H%M%S_%f") + "_" + uuid4().hex[:8]
             self.directory = Path(output_dir).resolve() / stamp.strftime("%Y-%m-%d") / self.capture_id
@@ -180,6 +198,8 @@ class UDPReceiver:
                                    "Backward counters after 2 s silence start a new segment.",
                 "data_validation": "Software capture only; motion/labels require experiment validation.",
             }
+            if self._guidance is not None:
+                self._metadata["guidance_mode"] = guidance_mode
             self._write_metadata()
         except (OSError, ValueError):
             self._sock.close()
@@ -191,22 +211,32 @@ class UDPReceiver:
     def start(self):
         if self._thread is not None or self._stop.is_set():
             raise RuntimeError("create a new receiver for a new capture")
+        bind, port = self.address
+        if port != DISCOVERY_PORT:
+            self._discovery_sock = bind_udp_socket(bind, DISCOVERY_PORT)
         self._thread = threading.Thread(target=self._run, name="beatdance-udp", daemon=True)
-        self._thread.start()
+        try:
+            self._thread.start()
+        except RuntimeError:
+            self._thread = None
+            if self._discovery_sock is not None:
+                self._discovery_sock.close()
+                self._discovery_sock = None
+            raise
         return self
 
     def stop(self):
         """Stop the worker and release the UDP port.
 
-        由工作线程自己关闭套接字：Windows 上从其他线程关闭一个正阻塞在
-        recvfrom 的套接字，端口可能仍被占用，导致重新开始采集报 WinError 10048。
-        工作线程每 0.2 s 检查一次停止标志，因此先等它自然退出。
+        工作线程每 0.2 s 检查停止标志并自行关闭套接字，以便立即重新开始采集。
         """
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout=2)
             if self._thread.is_alive():
                 self._sock.close()
+                if self._discovery_sock is not None:
+                    self._discovery_sock.close()
                 self._thread.join(timeout=1)
         else:
             self._sock.close()
@@ -231,6 +261,8 @@ class UDPReceiver:
             if self._finished:
                 return
             self._finished = True
+            if self._guidance is not None:
+                self._guidance.stop()
             if self._counting_error is None and self._capture_mode == "jump-rope":
                 try:
                     self._counter.finish()
@@ -245,36 +277,53 @@ class UDPReceiver:
                 self._error = f"Could not finalize session metadata: {exc}"
 
     def _run(self):
+        sockets = [self._sock]
+        if self._discovery_sock is not None:
+            sockets.append(self._discovery_sock)
         try:
             while not self._stop.is_set():
                 with self._lock:
                     expired = time.monotonic() - self._heartbeat > self._idle_timeout
                 if expired:
                     break
-                try:
-                    packet, addr = self._sock.recvfrom(65535)
-                except socket.timeout:
-                    continue
-                except OSError as exc:
-                    if not self._stop.is_set():
+                readable, _, _ = select.select(sockets, [], [], 0.2)
+                for source in readable:
+                    try:
+                        packet, addr = source.recvfrom(65535)
+                    except (BlockingIOError, ConnectionResetError):
+                        # Windows can report an ICMP error if a probe sender has left.
+                        continue
+                    probe = DISCOVERY_PROBE.fullmatch(packet)
+                    if probe:
+                        try:
+                            # The reply source IP and port are the data endpoint.
+                            self._sock.sendto(DISCOVERY_REPLY + probe[1], addr)
+                        except OSError:
+                            pass  # Discovery is retried by the device.
+                        continue
+                    if source is self._discovery_sock:
+                        continue
+                    try:
+                        sample = parse_packet(packet)
+                    except ValueError:
                         with self._lock:
-                            self._error = str(exc)
-                    break
-                try:
-                    sample = parse_packet(packet)
-                except ValueError:
-                    with self._lock:
-                        self._counts["invalid"] += 1
-                    continue
-                try:
-                    self._accept(sample, addr[0], time.monotonic(), time.time())
-                except (OSError, ValueError) as exc:
-                    with self._lock:
-                        self._error = f"CSV write failed: {exc}"
-                    break
+                            self._counts["invalid"] += 1
+                        continue
+                    try:
+                        self._accept(sample, addr[0], time.monotonic(), time.time())
+                    except (OSError, ValueError) as exc:
+                        with self._lock:
+                            self._error = f"CSV write failed: {exc}"
+                        return
+        except OSError as exc:
+            if not self._stop.is_set():
+                with self._lock:
+                    self._error = str(exc)
         finally:
             self._stop.set()
             self._sock.close()
+            if self._discovery_sock is not None:
+                self._discovery_sock.close()
             self._finish()
 
     def _accept(self, sample, sender_ip, now, pc_time):
@@ -303,6 +352,7 @@ class UDPReceiver:
 
                 if reboot:
                     self._segment += 1
+                    self._running_span += 1
                     self._elapsed_us = 0
                     self._counts["restarts"] += 1
 
@@ -312,6 +362,8 @@ class UDPReceiver:
 
                 else:
                     self._elapsed_us += delta_us
+                    if delta_us > round(MAX_GAP_SECONDS * 1e6):
+                        self._running_span += 1
                     gap = delta_seq - 1
 
             record = {
@@ -344,6 +396,12 @@ class UDPReceiver:
                                                 sample.gx, sample.gy, sample.gz, segment=self._segment)
                     if self._capture_mode == "running":
                         self._rhythm = update
+                        if self._guidance is not None:
+                            self._guidance.observe(update.steps, self._running_span, record["time"], now)
+                    elif self._guidance is not None:
+                        span = self._counter.waveform.span
+                        landings = (event.time_s for event in update if event.span == span)
+                        self._guidance.observe(landings, span, record["time"], now)
                 except (ValueError, ArithmeticError) as exc:
                     algorithm = "Running Rhythm" if self._capture_mode == "running" else "Loss Longer"
                     self._counting_error = f"{algorithm}: {exc}"
@@ -370,6 +428,8 @@ class UDPReceiver:
                 }
             else:
                 metrics = {"jump_count": self._counter.count}
+            if self._guidance is not None:
+                metrics.update(self._guidance.snapshot())
             return rows, {
                 **self._counts, **metrics, "running": running, "age": age,
                 "capture_mode": self._capture_mode,

@@ -1,0 +1,278 @@
+"""Causal music arrangement from the accepted IMU sample stream."""
+
+from collections import deque
+from dataclasses import asdict, dataclass
+from math import hypot
+from statistics import median
+
+import numpy as np
+
+from ..counting import AXES, new_counter
+from ..waveform import MAX_PERIOD, MIN_PERIOD
+from .song import SONG, pitched_beat
+
+
+PRESET = "minimal-duo-v1"
+FIXED_BPM = 120
+FIXED_BRIGHTNESS = 0.5
+GYRO_ANCHORS = (100, 300)
+SCHEDULE_AHEAD = 0.10
+MIN_LEAD = 0.04
+MAX_DURATION = 600
+TAIL = 0.22
+EPSILON = 1e-9
+
+
+@dataclass(frozen=True)
+class MotionSample:
+    segment: int
+    device_s: float
+    axes: tuple[float, ...]
+
+
+def samples_from_frame(frame):
+    """Adapt either saved CSV format after recordings.normalize_frame."""
+    for segment, time, *axes in frame[["segment", "time", *AXES]].itertuples(index=False, name=None):
+        yield MotionSample(int(segment), float(time), tuple(map(float, axes)))
+
+
+class BeatClock:
+    """One arrangement's musical phase and precommitted drum and pitch events."""
+
+    def __init__(self, fixed_period=None, fixed_brightness=None):
+        self.fixed_period = fixed_period
+        self.fixed_brightness = fixed_brightness
+        self.beats = []
+        self.missed = []
+        self.bar = 0
+        self.stop()
+
+    def stop(self, cutoff=None):
+        if (cutoff is not None and self.beats and self.beats[-1]["target_s"] >= cutoff
+                and self.beats[-1]["cancelled_s"] is None):
+            self.beats[-1]["cancelled_s"] = cutoff
+        if cutoff is not None:
+            # A beat already in flight can contain an eighth note after the
+            # lock is lost. Keep the plan and record the playback boundary.
+            for beat in reversed(self.beats):
+                if beat["target_s"] < cutoff - MAX_PERIOD:
+                    break
+                music = beat["music"]
+                if (beat["cancelled_s"] is None and "cutoff_s" not in music
+                        and any(note["end_s"] > cutoff for note in music["notes"])):
+                    music["cutoff_s"] = cutoff
+        self.phrase_bar = -1
+        self.target = None
+        self.last_target = None
+        self.beat = 0
+
+    def follow(self, phase, period, now):
+        if self.target is not None and self.fixed_period is not None:
+            return
+        period = self.fixed_period or period
+        after = now + MIN_LEAD
+        if self.last_target is not None:
+            after = max(after, self.last_target + period * 0.72)
+        # A confirmation arriving after its deadline can only influence future beats.
+        target = phase + period
+        while target < after:
+            target += period
+        if self.target is None:
+            self.target = target
+        else:
+            correction = float(np.clip(target - self.target, -0.09, 0.09))
+            self.target = max(after, self.target + correction)
+
+    def schedule(self, now, span, period, gyro, brightness):
+        if self.target is None or self.target > now + SCHEDULE_AHEAD:
+            return
+        beat_period = self.fixed_period or period
+        if self.target < now + MIN_LEAD - EPSILON:
+            # Sparse packets may miss the window. Never insert late notes.
+            while self.target < now + MIN_LEAD - EPSILON:
+                self.missed.append({"span": span, "target_s": self.target, "noticed_s": now})
+                self.target += beat_period
+            return
+        if self.beat == 0:
+            self.bar += 1
+            self.phrase_bar += 1
+        level = brightness if self.fixed_brightness is None else self.fixed_brightness
+        self.beats.append({
+            "span": span, "bar": self.bar, "beat": self.beat + 1,
+            "target_s": self.target, "decided_s": now, "cancelled_s": None,
+            "jump_spm": 60 / period, "drum_bpm": 60 / beat_period,
+            "gyro_dps": gyro, "brightness": level,
+            "music": pitched_beat(self.phrase_bar, self.beat, self.target, beat_period),
+            "notes": [
+                {"track": "kick", "velocity": 0.90 if self.beat == 0 else 0.69},
+                {"track": "hat", "velocity": 0.56 if self.beat % 2 == 0 else 0.47},
+            ],
+        })
+        self.beat = (self.beat + 1) % 4
+        self.last_target = self.target
+        self.target += beat_period
+
+
+class RhythmReplay:
+    """Translate packets to a versioned arrangement and an evidence log.
+
+    Timestamped decisions use packets available by that time. The complete
+    recording is never used to set a tempo or normalize a control value.
+    """
+
+    def __init__(self):
+        self.counter = new_counter()
+        self.max_gap = self.counter.landings.config.max_gap_s
+        self.clocks = {
+            "motion": BeatClock(),
+            "fixed-tempo": BeatClock(fixed_period=60 / FIXED_BPM),
+            "fixed-tone": BeatClock(fixed_brightness=FIXED_BRIGHTNESS),
+        }
+        self.states = []
+        self.confirmations = []
+        self.spans = []
+        self.previous = None
+        self.now = 0.0
+        self.offset = 0.0
+        self.intervals = deque(maxlen=3)
+        self.gyro_samples = deque()
+        self.state = None
+        self.crossing = None
+        self.quiet_since = None
+        self.period = None
+        self.gyro = None
+        self.finished = False
+
+    def transition(self, state, time, reason):
+        if state != self.state or reason != self.states[-1]["reason"]:
+            self.states.append({"at_s": time, "state": state, "reason": reason})
+            self.state = state
+
+    def reset_pulse(self, time, state, reason):
+        for clock in self.clocks.values():
+            clock.stop(time)
+        self.intervals.clear()
+        self.crossing = self.period = self.gyro = self.quiet_since = None
+        self.transition(state, time, reason)
+
+    def open_span(self, sample, time, reason):
+        self.gyro_samples.clear()
+        self.spans.append({
+            "id": len(self.spans), "segment": sample.segment, "reason": reason,
+            "start_s": time, "end_s": time, "device_start_s": sample.device_s,
+            "samples": 0, "rate_hz": None,
+        })
+        self.transition("seeking", time, reason)
+
+    def advance_time(self, sample):
+        if self.previous is None:
+            self.offset = -sample.device_s
+            self.transition("waiting", 0.0, "start")
+            self.open_span(sample, 0.0, "start")
+        elif sample.segment != self.previous.segment:
+            boundary = self.now + self.max_gap
+            self.reset_pulse(boundary, "lost", "restart")
+            self.offset = boundary - sample.device_s
+            self.open_span(sample, boundary, "restart")
+        elif sample.device_s - self.previous.device_s > self.max_gap + EPSILON:
+            self.reset_pulse(self.now + self.max_gap, "lost", "gap")
+            self.open_span(sample, sample.device_s + self.offset, "gap")
+        return sample.device_s + self.offset
+
+    def log_confirmations(self, events):
+        for event in events:
+            span = self.spans[event.span]
+            offset = span["start_s"] - span["device_start_s"]
+            self.confirmations.append({
+                **asdict(event), "estimated_s": event.time_s + offset,
+                "available_s": self.now,
+            })
+
+    def observe_crossing(self, time, period, confirmed):
+        if self.crossing is None:
+            self.crossing = time
+            return
+        interval = time - self.crossing
+        if interval < max(MIN_PERIOD * 0.9, period * 0.65):
+            return
+        if interval > MAX_PERIOD * 1.1 or abs(interval - period) > period * 0.28:
+            self.reset_pulse(self.now, "seeking", "uncertain_period")
+            self.crossing = time
+            return
+        self.intervals.append(interval)
+        completed_cycle = [value for stamp, value in self.gyro_samples if self.crossing <= stamp < time]
+        self.crossing = time
+        if len(self.intervals) < 2:
+            return
+        self.period = median([*self.intervals, period])
+        if len(completed_cycle) >= 3:
+            self.gyro = float(np.percentile(completed_cycle, 85))
+        self.transition("locked", self.now, "periodic_motion")
+        # Corroborate a fresh waveform crossing with a nearby landing estimate.
+        nearby = [event.time_s + self.offset for event in confirmed
+                  if event.span == self.spans[-1]["id"] and abs(event.time_s + self.offset - time) <= 0.08]
+        phase = (time + min(nearby, key=lambda estimate: abs(estimate - time))) / 2 if nearby else time
+        for clock in self.clocks.values():
+            clock.follow(phase, self.period, self.now)
+
+    def push(self, sample):
+        if self.finished:
+            raise RuntimeError("cannot push a finished replay")
+        self.now = self.advance_time(sample)
+        if self.now > MAX_DURATION:
+            raise ValueError("第一期支持 10 分钟以内的记录（含断流休止）。")
+        self.previous = sample
+        span = self.spans[-1]
+        span["end_s"] = self.now
+        span["samples"] += 1
+        confirmed = self.counter.push(sample.device_s, *sample.axes, segment=sample.segment)
+        self.log_confirmations(confirmed)
+        self.gyro_samples.append((self.now, hypot(*sample.axes[3:])))
+        while self.gyro_samples[0][0] < self.now - 2 * MAX_PERIOD:
+            self.gyro_samples.popleft()
+        for hop in self.counter.last_hops:
+            if hop.period_s is None:
+                if self.quiet_since is None:
+                    self.quiet_since = self.now
+                continue
+            self.quiet_since = None
+            if hop.event_s is not None:
+                if self.state == "lost":
+                    self.transition("seeking", self.now, "motion_returned")
+                self.observe_crossing(hop.event_s + self.offset, hop.period_s, confirmed)
+        if self.state == "locked":
+            quiet = self.quiet_since is not None and self.now - self.quiet_since >= self.max_gap
+            overdue = self.now - self.crossing > self.period * 1.45
+            if quiet or overdue:
+                self.reset_pulse(self.now, "lost", "motion_stopped")
+                return
+            low, high = GYRO_ANCHORS
+            brightness = FIXED_BRIGHTNESS if self.gyro is None else float(np.clip((self.gyro - low) / (high - low), 0, 1))
+            for clock in self.clocks.values():
+                clock.schedule(self.now, span["id"], self.period, self.gyro, brightness)
+
+    def finish(self):
+        if self.previous is None:
+            raise ValueError("只有表头，没有样本。")
+        if not self.finished:
+            self.log_confirmations(self.counter.finish())
+            self.reset_pulse(self.now, "ended", "end_of_recording")
+            for span in self.spans:
+                elapsed = span["end_s"] - span["start_s"]
+                if elapsed > 0:
+                    span["rate_hz"] = (span["samples"] - 1) / elapsed
+            self.finished = True
+        return {
+            "schema_version": 1, "preset": PRESET, "song": SONG, "duration_s": self.now + TAIL,
+            "fixed_bpm": FIXED_BPM, "fixed_brightness": FIXED_BRIGHTNESS, "gyro_anchors_dps": GYRO_ANCHORS,
+            "spans": self.spans, "states": self.states, "confirmations": self.confirmations,
+            "variants": {name: clock.beats for name, clock in self.clocks.items()},
+            "missed": {name: clock.missed for name, clock in self.clocks.items()},
+        }
+
+
+def arrange(samples):
+    replay = RhythmReplay()
+    for sample in samples:
+        replay.push(sample)
+    return replay.finish()
