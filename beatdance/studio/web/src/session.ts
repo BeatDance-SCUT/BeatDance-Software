@@ -55,6 +55,7 @@ const audition = element<HTMLButtonElement>("audition");
 const start = element<HTMLButtonElement>("start-take");
 const pause = element<HTMLButtonElement>("pause-take");
 const end = element<HTMLButtonElement>("end-take");
+const mark = element<HTMLButtonElement>("mark-take");
 const sources = element<HTMLSelectElement>("sources");
 const message = element("live-message");
 const preview = element<HTMLAudioElement>("take-preview");
@@ -158,7 +159,7 @@ function update(next: Status) {
   claim.disabled = !next.controller || !!next.id || !next.sources.length;
   audition.disabled = !next.controller || !!next.id;
   start.disabled = !next.controller || !!next.id || !!next.calibrating || !next.sources.some(source => source.ip === next.owner);
-  pause.disabled = end.disabled = !next.controller || !next.id;
+  pause.disabled = end.disabled = mark.disabled = !next.controller || !next.id;
   pause.textContent = next.paused ? "继续" : "暂停";
   const current = sources.value;
   const ids = next.sources.map(source => source.ip);
@@ -254,6 +255,11 @@ pause.onclick = handle(async () => {
   else stopAudio(status.server_mono - (status.started_mono ?? status.server_mono));
   update(await send(status.paused ? "resume" : "pause", {id: status.id}));
 });
+mark.onclick = handle(async () => {
+  if (!status?.id) return;
+  await send("mark", {id: status.id, label: "喜欢的片段"});
+  message.textContent = "已标记当前片段。";
+});
 end.onclick = handle(async () => {
   if (!status?.id) return;
   stopAudio(status.server_mono - (status.started_mono ?? status.server_mono));
@@ -296,7 +302,13 @@ async function loadTakes() {
       const detail = await request<Take>("/api/takes/" + take.id);
       download(new Blob([JSON.stringify(detail, null, 2)], {type: "application/json"}), "BeatDance-" + take.id + ".json");
     });
-    row.append(label, play, log);
+    const work = document.createElement("button");
+    work.textContent = take.status === "recoverable" ? "恢复为作品" : "打开为作品";
+    work.onclick = handle(async () => {
+      const result = await request<{id: string}>("/api/works/from-take", {id: take.id});
+      location.assign("/works?id=" + result.id);
+    });
+    row.append(label, play, log, work);
     list.append(row);
   }
   if (!list.childElementCount) list.textContent = "保存演奏后可在这里回听。";

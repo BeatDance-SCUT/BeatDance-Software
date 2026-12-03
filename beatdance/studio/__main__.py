@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 from secrets import compare_digest, token_urlsafe
 from select import select
+from sqlite3 import Error as DatabaseError
 from time import monotonic
 from urllib.parse import parse_qs, urlsplit
 
@@ -20,17 +21,20 @@ from ..paths import PROJECT_ROOT
 from .journal import Journal, encode
 from .live import RECOVERY_SECONDS, LiveStudio, identity
 from .materials import DEFAULT_ALGORITHM, MaterialNotFound, Materials
+from .midi import midi_bytes
 from .profiles import PRESETS
+from .works import MAX_PACKAGE, Works, mix_content
 
 
 WEB = Path(__file__).with_name("web")
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
+    "/works": ("works.html", "text/html; charset=utf-8"),
     "/live": ("live.html", "text/html; charset=utf-8"),
     "/studio.css": ("studio.css", "text/css; charset=utf-8"),
     "/session.css": ("session.css", "text/css; charset=utf-8"),
 }
-for module in ("studio", "cover", "audio", "timing", "session", "local", "instrument"):
+for module in ("studio", "cover", "audio", "timing", "session", "local", "instrument", "works", "analysis"):
     ASSETS[f"/dist/{module}.js"] = (f"dist/{module}.js", "text/javascript; charset=utf-8")
 
 
@@ -41,6 +45,7 @@ class StudioServer(ThreadingHTTPServer):
             self.materials = Materials(root)
             self.journal = Journal(home or root / "data" / "studio")
             self.live = LiveStudio(self.journal, root / "data" / "recordings", recovery_seconds)
+            self.works = Works(self.journal, self.materials)
             self.token = token_urlsafe(32)
         except BaseException:
             self.server_close()
@@ -124,6 +129,10 @@ class StudioHandler(BaseHTTPRequestHandler):
                     self.send_json(self.server.journal.list_takes())
                 else:
                     self.send_json(self.server.journal.take(identity(url.path.removeprefix("/api/takes/"))))
+            elif url.path.startswith(("/api/works", "/api/exports/")):
+                if not self.authorized():
+                    return self.forbidden()
+                self.read_work(url.path, params)
             elif url.path in ASSETS:
                 path, content_type = ASSETS[url.path]
                 self.send_content((WEB / path).read_bytes(), content_type)
@@ -133,7 +142,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             return
         except (LookupError, MaterialNotFound) as error:
             self.send_json({"error": str(error)}, HTTPStatus.NOT_FOUND)
-        except (ValueError, OSError) as error:
+        except (ValueError, OSError, DatabaseError) as error:
             self.bad_request(error)
 
     def do_POST(self):
@@ -141,15 +150,20 @@ class StudioHandler(BaseHTTPRequestHandler):
             return self.forbidden()
         try:
             path = urlsplit(self.path).path
-            if not path.startswith(("/api/live/", "/api/profiles/")):
+            if path.startswith("/api/wav/"):
+                return self.upload_wav(path)
+            if not path.startswith(("/api/live/", "/api/profiles/", "/api/works/")):
                 raise LookupError("找不到该操作。")
             size = int(self.headers.get("Content-Length", 0))
-            if not 0 < size <= 32_768 or self.headers.get_content_type() != "application/json":
+            limit = MAX_PACKAGE if path == "/api/works/import" else 32_768
+            if not 0 < size <= limit or self.headers.get_content_type() != "application/json":
                 raise ValueError("请求大小或格式无效。")
             payload = json.loads(self.rfile.read(size))
             if not isinstance(payload, dict):
                 raise ValueError("请求需要 JSON 对象。")
-            if path.startswith("/api/profiles/"):
+            if path.startswith("/api/works/"):
+                self.change_work(path.removeprefix("/api/works/"), payload)
+            elif path.startswith("/api/profiles/"):
                 profiles = self.server.live.profiles
                 action = path.removeprefix("/api/profiles/")
                 if action == "create":
@@ -165,8 +179,84 @@ class StudioHandler(BaseHTTPRequestHandler):
             return
         except LookupError as error:
             self.send_json({"error": str(error)}, HTTPStatus.NOT_FOUND)
-        except (ValueError, OSError, RecursionError) as error:
+        except (ValueError, OSError, RecursionError, DatabaseError) as error:
             self.bad_request(error)
+
+    def read_work(self, path, params):
+        works = self.server.works
+        if path == "/api/works":
+            self.send_json(works.list())
+        elif path.startswith("/api/works/"):
+            revision = params.get("revision", [None])[0]
+            self.send_json(works.get(identity(path.removeprefix("/api/works/")),
+                                     identity(revision) if revision else None))
+        elif path.startswith("/api/exports/"):
+            export, target = works.exported(identity(path.removeprefix("/api/exports/")))
+            mime = {"wav": "audio/wav", "mid": "audio/midi", "json": "application/json"}[export["format"]]
+            self.send_content(target.read_bytes(), mime, headers=[
+                ("Content-Disposition", f'attachment; filename="BeatDance.{export["format"]}"')
+            ])
+        else:
+            raise LookupError("找不到该作品接口。")
+
+    def change_work(self, action, data):
+        works = self.server.works
+        if action == "from-take":
+            return self.send_json({"id": works.from_take(identity(data.get("id")))})
+        if action == "from-material":
+            profile = data.get("profile")
+            snapshot = self.server.live.profiles.snapshot(identity(profile)) if profile else None
+            material, algorithm = data.get("material"), data.get("algorithm", DEFAULT_ALGORITHM)
+            if not isinstance(material, str) or not isinstance(algorithm, str):
+                raise ValueError("请选择素材和编曲算法。")
+            return self.send_json({"id": works.from_material(material, algorithm, data.get("variant"),
+                                                             data.get("song"), snapshot)})
+        if action == "import":
+            return self.send_json({"id": works.import_package(data)})
+        key = identity(data.get("id"))
+        if action == "metadata":
+            works.change(key, data)
+            return self.send_json({"id": key})
+        base = identity(data.get("revision"))
+        work = works.get(key, base)
+        if action in ("mix", "rearrange"):
+            content = mix_content(work["body"], data) if action == "mix" else works.rearrange(work, data)
+            revision = works.revise(key, identity(data.get("parent")), content, base)
+            return self.send_json({"id": key, "revision": revision})
+        if action == "duplicate":
+            return self.send_json({"id": works.create(data.get("title"), work["body"])})
+        if action == "export":
+            kind = data.get("format")
+            if kind == "mid":
+                content = midi_bytes(work["body"])
+            elif kind == "json":
+                content = encode(works.package(work, data.get("raw") is True)).encode("utf-8")
+            else:
+                raise ValueError("导出格式无效。")
+            return self.send_json(works.export(key, base, identity(data.get("job")), kind, content))
+        raise LookupError("未知作品操作。")
+
+    def upload_wav(self, path):
+        import io
+        import wave
+        parts = path.removeprefix("/api/wav/").split("/")
+        if len(parts) != 3:
+            raise ValueError("导出路径无效。")
+        key, revision, job = map(identity, parts)
+        size = int(self.headers.get("Content-Length", 0))
+        if not 44 < size <= 54_000_000 or self.headers.get_content_type() != "audio/wav":
+            raise ValueError("WAV 大小或格式无效。")
+        content = self.rfile.read(size)
+        try:
+            with wave.open(io.BytesIO(content), "rb") as audio:
+                frames = audio.getnframes()
+                if (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) != (1, 2, 44100):
+                    raise ValueError("仅支持单声道 44.1 kHz、16 位 PCM WAV。")
+                if frames < 1 or len(audio.readframes(frames)) != frames * 2:
+                    raise ValueError("WAV 音频数据不完整。")
+        except (wave.Error, EOFError) as error:
+            raise ValueError("WAV 数据无效。") from error
+        self.send_json(self.server.works.export(key, revision, job, "wav", content))
 
     def bad_request(self, error):
         self.log_error("%s", error)

@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>作品库 · BeatDance Studio</title>
+  <link rel="stylesheet" href="/studio.css">
+  <link rel="stylesheet" href="/session.css">
+  <script type="module" src="/dist/works.js"></script>
+</head>
+<body class="session-page">
+  <a class="skip-link" href="#main">跳到内容</a>
+  <header class="mast"><div class="wrap top">
+    <a class="brand" href="/"><b aria-hidden="true"><i></i><i></i><i></i><i></i></b>BeatDance <em>Studio</em></a>
+    <nav aria-label="工作区"><a href="/">素材编曲</a><a href="/live">现场演奏</a><a href="/works" aria-current="page">作品库</a></nav>
+  </div></header>
+  <main class="wrap" id="main">
+    <section class="heading"><div><h1>作品库<span class="brand-dot">.</span></h1><p>从演奏里选一段，听它的速度和音色，再另存一个版本。</p></div></section>
+    <p id="work-status" class="session-message" role="status"></p>
+    <div class="library-grid">
+      <aside class="panel session-panel" aria-labelledby="catalog-title">
+        <h2 id="catalog-title">本机作品</h2>
+        <label>检索 <input id="query" type="search" placeholder="标题、日期、来源或鼓组"></label>
+        <label class="check-row"><input id="archived" type="checkbox">显示归档作品</label>
+        <div id="work-list"></div>
+        <label>导入可编辑作品包 <input type="file" id="package-file" accept=".json,application/json"></label>
+        <p class="hint">可导入另一台电脑导出的 BeatDance JSON 作品包。</p>
+      </aside>
+      <div id="editor" hidden>
+        <section class="panel session-panel" aria-labelledby="work-title">
+          <h2 id="work-title"></h2><p id="work-meta"></p>
+          <div class="form-row">
+            <label>版本 <select id="revision"></select></label>
+            <label>作品名称 <input id="work-name" maxlength="100" required></label>
+          </div>
+          <div class="button-row">
+            <button type="button" id="rename-work">重命名</button>
+            <button type="button" id="favorite-work" aria-pressed="false">收藏</button>
+            <button type="button" id="archive-work">归档</button>
+            <button type="button" id="duplicate-work">复制作品</button>
+          </div>
+        </section>
+        <section class="panel session-panel" aria-labelledby="analysis-title">
+          <h2 id="analysis-title">我的节奏</h2>
+          <p id="work-stats"></p>
+          <div class="chart-key" aria-hidden="true"><span>跳速 / 伴奏速度</span><span>音色亮度</span></div>
+          <canvas id="analysis-chart" class="analysis-chart" aria-hidden="true"></canvas>
+          <p id="chart-detail" class="hint">点图可选中小节，也可使用下方的小节菜单。</p>
+          <div class="form-row"><label>小节 <select id="bar-select"></select></label>
+            <label>对照版本或同档案演奏 <select id="compare-select"></select></label></div>
+          <p id="compare-summary" role="status"></p>
+          <div class="button-row">
+            <button type="button" id="play-compare">试听对照</button>
+            <button type="button" id="stats-csv">下载拍点 CSV</button>
+          </div>
+          <details><summary>拍点与休止</summary><ul id="bar-table" class="bar-table"></ul></details>
+        </section>
+        <section class="panel session-panel" aria-labelledby="mix-editor-title">
+          <h2 id="mix-editor-title">试听与混音</h2>
+          <audio id="work-audio" controls preload="metadata"></audio>
+          <div class="form-row">
+            <label>起点（秒） <input id="range-start" type="number" min="0" step="any" value="0"></label>
+            <label>终点（秒） <input id="range-end" type="number" min="0" step="any" value="1"></label>
+            <label class="check-row"><input id="loop" type="checkbox">循环选段</label>
+          </div>
+          <div id="gain-controls" class="gain-controls"></div>
+          <div class="form-row">
+            <label class="check-row"><input id="work-song" type="checkbox">旋律与和声</label>
+            <label class="check-row"><input id="freeze-tone" type="checkbox">固定音色</label>
+            <label>固定明亮度 <input id="mix-tone" type="range" min="0" max="1" step=".01" value=".5"></label>
+          </div>
+          <div class="button-row">
+            <button type="button" id="play-work" class="primary">试听选段</button>
+            <button type="button" id="save-version">另存新版本</button>
+          </div>
+          <details id="rearrange-options"><summary>用原始动作重编</summary>
+            <div class="form-row">
+              <label>新鼓组 <select id="new-kit"></select></label>
+              <button type="button" id="rearrange">生成独立版本</button>
+            </div>
+          </details>
+        </section>
+        <section class="panel session-panel" aria-labelledby="export-title">
+          <h2 id="export-title">导出当前版本</h2>
+          <div class="button-row"><button id="export-wav" type="button">WAV</button>
+            <button id="export-midi" type="button">MIDI</button><button id="export-pack" type="button">可编辑作品包</button></div>
+          <label class="check-row" id="raw-label"><input id="include-raw" type="checkbox">在作品包内附带原始六轴记录</label>
+          <p class="hint">WAV 可直接播放。MIDI 的鼓音色取决于接收软件。默认作品包保留音符和音色参数。</p>
+          <div id="past-exports"></div>
+        </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

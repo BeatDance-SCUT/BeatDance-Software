@@ -19,7 +19,7 @@ from ..imu_udp import (
 from ..packet_clock import PacketClock
 from .journal import encode
 from .profiles import (
-    CalibrationRun, Profiles, calibration_result, preset_beat,
+    CalibrationRun, Profiles, calibration_result, preset_beat, short_text,
 )
 from .rhythm import MAX_DURATION, TAIL, MotionSample, RhythmReplay
 
@@ -487,6 +487,11 @@ class LiveStudio:
                     self.finish(now, "saved")
                 self.journal.take(key)
                 return {**self.status(client), "saved": key}
+            elif action == "mark":
+                if not self.take or self.take.id != identity(data.get("id")):
+                    raise ValueError("演奏已经结束。")
+                self.take.event("mark", now, label=short_text(data.get("label"), "标记", 80))
+                self.take.flush(now)
             elif action in {"pause", "resume"}:
                 if not self.take or self.take.id != identity(data.get("id")):
                     raise ValueError("演奏已经结束。")

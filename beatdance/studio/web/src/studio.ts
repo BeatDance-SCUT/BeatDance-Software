@@ -1,3 +1,4 @@
+import {request} from "./local.js";
 import {createLightField} from "./cover.js";
 import {drumOnset, MIN_PITCH_DURATION, pitchTiming, renderWav, type Beat, type Cue} from "./audio.js";
 import {compareTiming, readMarks, type Marks, type TimingReport} from "./timing.js";
@@ -46,6 +47,8 @@ const song = element<HTMLInputElement>("song");
 const play = element<HTMLButtonElement>("play");
 const download = element<HTMLButtonElement>("download");
 const log = element<HTMLButtonElement>("log");
+const saveWork = element<HTMLButtonElement>("save-work");
+const workOwner = element<HTMLSelectElement>("work-owner");
 const seek = element<HTMLInputElement>("seek");
 const status = element("status");
 const seekTime = element("time");
@@ -329,7 +332,7 @@ async function loadComposition(keepPosition = false) {
   element("timing-status").textContent = "";
   marksInput.value = "";
   lightField.setArrangement(audible, 0, false);
-  variants.disabled = log.disabled = song.disabled = true;
+  variants.disabled = log.disabled = saveWork.disabled = song.disabled = true;
   element("melody-key").hidden = true;
   resumeAfterMix = false;
   cueButtons.hidden = true;
@@ -366,7 +369,7 @@ async function loadComposition(keepPosition = false) {
     }
     variants.hidden = Object.keys(composition.variants).length === 1;
     element("mix-title").textContent = variants.hidden ? "试听与导出" : "对照试听";
-    variants.disabled = log.disabled = false;
+    variants.disabled = log.disabled = saveWork.disabled = false;
     timingPanel.hidden = !composition.algorithm.startsWith("rope-clock-");
     await loadMix(false);
   } catch (error) {
@@ -564,3 +567,23 @@ log.addEventListener("click", () => {
 applyTheme();
 new ResizeObserver(drawScore).observe(canvas);
 void initialize();
+
+saveWork.addEventListener("click", async () => {
+  if (!composition) return;
+  const button = saveWork;
+  button.disabled = true;
+  try {
+    const result = await request<{id: string}>("/api/works/from-material", {
+      material: composition.material.id, algorithm: composition.algorithm, variant, song: song.checked,
+      profile: workOwner.value || undefined,
+    });
+    location.assign("/works?id=" + result.id);
+  } catch (error) {
+    status.textContent = error instanceof Error ? error.message : "保存作品失败。";
+    button.disabled = false;
+  }
+});
+
+void request<{profiles: {id: string; name: string}[]}>("/api/profiles").then(data => {
+  workOwner.append(...data.profiles.map(profile => new Option(profile.name, profile.id)));
+}).catch(() => { /* Unknown ownership is available when the profile catalog is offline. */ });

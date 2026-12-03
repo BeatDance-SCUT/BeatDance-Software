@@ -36,3 +36,23 @@
   .session-grid, .live-transport { grid-template-columns: 1fr; }
   .session-page .heading { gap: .8rem; align-items: flex-start; }
 }
+
+.library-grid { display: grid; grid-template-columns: minmax(235px, .36fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+.library-grid aside { position: sticky; top: .75rem; }
+#work-list { display: grid; max-height: 45dvh; gap: .35rem; overflow: auto; }
+#work-list button { text-align: start; overflow-wrap: anywhere; }
+#work-list button[aria-pressed="true"] { background: var(--tint); border-color: var(--tint-line); }
+.session-page label.check-row { display: flex; gap: .4rem; align-items: center; }
+.gain-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: .6rem; }
+.gain-controls label { padding: .4rem .6rem; border: 1px solid var(--line); border-radius: 6px; }
+.analysis-chart { display: block; width: 100%; height: 190px; background: var(--soft); border-radius: 8px; cursor: crosshair; }
+.chart-key { display: flex; gap: 1rem; color: var(--muted); flex-wrap: wrap; font-size: .9rem; }
+.chart-key span::before { content: ""; display: inline-block; width: 1.2rem; height: .2rem; margin-right: .35rem; vertical-align: middle; background: var(--accent); }
+.chart-key span + span::before { background: var(--hat); }
+.bar-table { max-height: 13rem; overflow: auto; padding-inline-start: 1.3rem; }
+.session-panel summary { cursor: pointer; margin-bottom: .35rem; }
+.session-panel details > .form-row, .session-panel details p { margin-top: .65rem; }
+@media (max-width: 760px) {
+  .library-grid { grid-template-columns: 1fr; }
+  .library-grid aside { position: static; }
+}

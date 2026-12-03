@@ -39,3 +39,13 @@ export const timeLabel = (seconds: number) => {
   const rounded = Math.max(0, Math.floor(seconds));
   return Math.floor(rounded / 60) + ":" + (rounded % 60).toString().padStart(2, "0");
 };
+export async function binary(url: string, upload?: Blob): Promise<Blob> {
+  await openSession();
+  const response = await fetch(url, upload ? {method: "POST", headers: {"X-Studio-Token": token}, body: upload}
+    : {headers: {"X-Studio-Token": token}});
+  if (!response.ok) {
+    const info = await response.json();
+    throw new Error(info.error ?? "文件传输失败。");
+  }
+  return response.blob();
+}
