@@ -63,6 +63,23 @@ test("Studio desktop browser: offline edit, live recording, read-only stage, and
   const source = await udpMotion();
   try {
     await page.goto(base + "/");
+    for (const force of ["strong", "light"]) {
+      await page.locator('[data-force="' + force + '"][type="button"]').click();
+      assert.equal(await page.locator(".gesture-sequence").getAttribute("data-force"), force);
+    }
+    await page.locator("#seek:not(:disabled)").hover();
+    assert.ok(await page.locator("#scrub-tip").isVisible());
+    const firstTheme = await page.locator("html").getAttribute("data-theme");
+    await page.locator("#theme").click();
+    const chosenTheme = await page.locator("html").getAttribute("data-theme");
+    assert.notEqual(chosenTheme, firstTheme);
+    await page.setViewportSize({width: 320, height: 720});
+    for (const route of ["/live", "/stage", "/works", "/settings", "/"]) {
+      await page.goto(base + route);
+      await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, chosenTheme);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), route);
+    }
+    await page.setViewportSize({width: 1360, height: 880});
     await page.locator("#save-work").click();
     await page.waitForURL(/\/works\?id=/);
     await page.locator("#work-title").waitFor({state: "visible"});

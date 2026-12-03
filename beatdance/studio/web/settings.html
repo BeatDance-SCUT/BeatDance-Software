@@ -12,11 +12,12 @@
 <body class="session-page">
   <a class="skip-link" href="#main">跳到内容</a>
   <header class="mast"><div class="wrap top">
-    <a class="brand" href="/"><b aria-hidden="true"><i></i><i></i><i></i><i></i></b>BeatDance <em>Studio</em></a>
-    <nav aria-label="工作区"><a href="/">素材编曲</a><a href="/live">现场演奏</a><a href="/works">作品库</a><a href="/settings" aria-current="page">设置与帮助</a></nav>
-  </div></header>
+      <a class="brand" href="/" aria-label="BeatDance Studio"><b aria-hidden="true"><i></i><i></i><i></i><i></i></b>BeatDance <em>Studio</em></a>
+      <nav aria-label="工作区"><a href="/">素材编曲</a><a href="/live">现场演奏</a><a href="/works">作品库</a><a href="/settings" aria-current="page">设置</a></nav>
+      <button type="button" id="theme" aria-label="暗色主题" aria-pressed="false"><span class="theme-disc" aria-hidden="true"></span><span id="theme-label">亮色</span></button>
+    </div></header>
   <main class="wrap" id="main">
-    <section class="heading"><div><h1>设置与帮助<span class="brand-dot">.</span></h1><p>配置腕带和声音，管理此电脑上的作品与备份。</p></div></section>
+    <section class="heading"><div><span class="folio-mark mark-settings" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><h1>设置与帮助<span class="brand-dot">.</span></h1><p>配置腕带和声音，管理此电脑上的作品与备份。</p></div></section>
     <p id="settings-status" class="session-message" role="status"></p>
     <div class="session-grid">
       <section class="panel session-panel" aria-labelledby="guide-title">
@@ -30,11 +31,11 @@
         <a href="/stage" target="_blank" rel="noopener">打开只读投屏</a>
       </section>
       <section class="panel session-panel" aria-labelledby="access-title">
-        <h2 id="access-title">显示与音频</h2>
+        <div class="audio-heading"><h2 id="access-title">显示与音频</h2><span class="speaker-print" aria-hidden="true"><b></b><i></i><i></i><i></i></span></div>
         <label class="check-row"><input type="checkbox" id="reduce-motion">减少动态效果</label>
         <label class="check-row"><input type="checkbox" id="hide-lamps">关闭节拍灯</label>
         <label class="check-row"><input type="checkbox" id="mute-live">静音演奏台</label>
-        <label>演奏音量 <input type="range" id="live-volume" min="0" max="1" step=".05"></label>
+        <label>演奏音量 <output id="volume-label" for="live-volume"></output><input type="range" id="live-volume" min="0" max="1" step=".05"></label>
         <div class="button-row"><button id="output-test" type="button">测试输出</button>
           <button id="diagnostic" type="button">下载诊断摘要</button></div>
         <p id="output-detail">请通过系统音量设置选择扬声器或有线输出。</p>
@@ -54,6 +55,7 @@
       </section>
       <section class="panel session-panel" aria-labelledby="storage-title">
         <h2 id="storage-title">存储管理</h2>
+        <div class="storage-strip" aria-hidden="true"><i></i><b></b></div>
         <p id="storage-summary">正在统计空间。</p>
         <details><summary>管理生成的导出文件</summary><div id="export-files"></div></details>
         <details><summary>清理已归档作品</summary><div id="archive-files"></div></details>

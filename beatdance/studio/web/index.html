@@ -10,30 +10,16 @@
     <script type="module" src="/dist/studio.js"></script>
   </head>
   <body>
-    <header class="mast">
-      <div class="wrap top">
-        <a class="brand" href="#main" aria-label="BeatDance 编曲台"
-          ><b aria-hidden="true"><i></i><i></i><i></i><i></i></b>BeatDance
-          <em>Studio</em></a
-        >
-        <div class="tools">
-          <a href="/live">现场演奏</a> <a href="/works">作品库</a
-          ><button
-            id="theme"
-            type="button"
-            aria-label="切换暗色主题"
-            aria-pressed="false"
-          >
-            <span class="theme-icon" aria-hidden="true">◐</span
-            ><span id="theme-label">暗色</span>
-          </button>
-        </div>
-      </div>
-    </header>
+    <a class="skip-link" href="#main">跳到内容</a>
+    <header class="mast"><div class="wrap top">
+      <a class="brand" href="/" aria-label="BeatDance Studio"><b aria-hidden="true"><i></i><i></i><i></i><i></i></b>BeatDance <em>Studio</em></a>
+      <nav aria-label="工作区"><a href="/" aria-current="page">素材编曲</a><a href="/live">现场演奏</a><a href="/works">作品库</a><a href="/settings">设置</a></nav>
+      <button type="button" id="theme" aria-label="暗色主题" aria-pressed="false"><span class="theme-disc" aria-hidden="true"></span><span id="theme-label">亮色</span></button>
+    </div></header>
     <main class="wrap" id="main">
       <section class="heading">
         <div>
-          <h1>运动编曲台<span class="brand-dot">.</span></h1>
+          <span class="folio-mark mark-index" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><h1>运动编曲台<span class="brand-dot">.</span></h1>
           <p>用跳绳或跑步记录生成节奏，试听不同编曲。</p>
         </div>
         <div class="composition-controls">
@@ -79,6 +65,7 @@
               <span class="melody-key" id="melody-key" hidden><i class="swatch"></i>旋律</span>
             </div>
             <div class="timeline" id="timeline">
+              <span class="scan-band" aria-hidden="true"></span><span id="scrub-tip" aria-hidden="true" hidden></span>
               <canvas id="score" aria-hidden="true"></canvas
               ><span id="cursor" aria-hidden="true"></span>
               <input
@@ -88,10 +75,11 @@
                 max="0"
                 step=".01"
                 value="0"
-                aria-label="播放进度"
+                aria-label="播放进度" aria-describedby="seek-guide"
                 disabled
               />
             </div>
+            <p class="timeline-guide" id="seek-guide">点击或拖动乐谱定位，方向键可微调。</p>
             <div id="cues" class="cues" aria-label="示例段落" hidden></div>
           </section>
           <div class="meters">
@@ -100,6 +88,7 @@
                 <h2><i class="swatch"></i><span id="tempo-label">节拍速度</span></h2>
                 <span id="bar"></span>
               </div>
+              <div class="meter-plot pendulum" aria-hidden="true"><i></i><b></b></div>
               <div class="readout"><strong id="tempo">—</strong> BPM</div>
               <div class="beats" aria-hidden="true">
                 <i>1</i><i>2</i><i>3</i><i>4</i>
@@ -110,6 +99,7 @@
                 <h2><i class="swatch"></i>踩镲明亮度</h2>
                 <span>暗 → 亮</span>
               </div>
+              <div class="meter-plot cymbal" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
               <div class="readout"><strong id="brightness">—</strong> %</div>
               <progress
                 id="tone-meter"
@@ -119,6 +109,20 @@
               ></progress>
             </section>
           </div>
+          <section class="panel gesture-lab" aria-labelledby="gesture-title">
+            <div class="section-head"><h2 id="gesture-title">挥腕如何改变音色</h2>
+              <div class="gesture-controls" role="group" aria-label="选择动作示意">
+                <button type="button" data-force="light" aria-pressed="true">轻挥</button>
+                <button type="button" data-force="strong" aria-pressed="false">重挥</button>
+              </div>
+            </div>
+            <figure class="gesture-sequence" data-force="light">
+              <div class="gesture-cell"><span class="wrist-print" aria-hidden="true"><i></i><b></b></span><span>挥腕幅度</span></div>
+              <div class="gesture-cell"><span class="signal-print" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span>角速度</span></div>
+              <div class="gesture-cell"><span class="hat-print" aria-hidden="true"><i></i><b></b></span><span>踩镲明亮度</span></div>
+              <figcaption role="status">轻挥示意 · 动作较轻时，踩镲音色偏暗。</figcaption>
+            </figure>
+          </section>
         </div>
         <aside class="panel mix">
           <h2 id="mix-title">对照试听</h2>
@@ -158,10 +162,9 @@
             />
           </label>
           <div class="exports">
-            <button id="download" disabled>↓ 下载 WAV</button
-            ><button id="log" disabled>下载事件日志</button>
             <label>作品归属 <select id="work-owner"><option value="">归属未知</option></select></label>
             <button id="save-work" disabled>保存到作品库</button>
+            <button id="download" disabled>下载 WAV</button><button id="log" disabled>下载事件日志</button>
           </div>
         </aside>
       </div>

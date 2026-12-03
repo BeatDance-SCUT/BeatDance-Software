@@ -1,3 +1,4 @@
+import {jumpPrint} from "./cover.js";
 import {LiveAudio, renderWav, type Beat} from "./audio.js";
 import {Instrument, type InstrumentStatus} from "./instrument.js";
 import {download, element, openSession, preferences, request, timeLabel} from "./local.js";
@@ -60,6 +61,8 @@ const mark = element<HTMLButtonElement>("mark-take");
 const sources = element<HTMLSelectElement>("sources");
 const message = element("live-message");
 const preview = element<HTMLAudioElement>("take-preview");
+const showJump = jumpPrint(element<HTMLCanvasElement>("jump-print"));
+const steps = [...document.querySelectorAll<HTMLElement>(".device-path li")];
 const lights = [...element("beat-lights").children];
 const states: Record<string, string> = {
   waiting: "等待", seeking: "寻拍", locked: "锁拍", lost: "休止", paused: "暂停", ended: "已结束",
@@ -123,6 +126,7 @@ async function flushReceipts() {
 }
 
 function stopAudio(at: number) {
+  showJump();
   for (const group of audio?.stop() ?? []) {
     if (activeAudioId) record(activeAudioId, {...group, at_s: Math.max(0, at), kind: "cutoff"});
   }
@@ -140,6 +144,8 @@ function acceptEvent(event: LiveEvent, backlog: boolean) {
   if (!event.beat || event.kind !== "beat" || event.target_mono === undefined) return;
   const beat = event.beat;
   if (!backlog && event.performance_id === status?.id) {
+    element("live-tempo").parentElement!.dataset.idle = "false";
+    showJump(beat.beat, beat.drum_bpm, beat.brightness);
     element("live-tempo").textContent = Math.round(beat.drum_bpm).toString();
     element<HTMLMeterElement>("live-tone").value = beat.brightness;
     lights.forEach((light, index) => light.classList.toggle("active", index + 1 === beat.beat));
@@ -171,6 +177,13 @@ function update(next: Status) {
   start.disabled = !next.controller || !!next.id || !!next.calibrating || !next.sources.some(source => source.ip === next.owner);
   pause.disabled = end.disabled = mark.disabled = !next.controller || !next.id;
   pause.textContent = next.paused ? "继续" : "暂停";
+  const step = !next.controller ? 0 : !next.listen ? 1
+    : !next.sources.some(source => source.ip === next.owner) ? 2 : 3;
+  steps.forEach((node, i) => {
+    node.classList.toggle("done", i < step);
+    if (i === step) node.setAttribute("aria-current", "step");
+    else node.removeAttribute("aria-current");
+  });
   const current = sources.value;
   const ids = next.sources.map(source => source.ip);
   const optionIds = [...sources.options].map(option => option.value);
@@ -187,7 +200,10 @@ function update(next: Status) {
     ? timeLabel(next.server_mono - (next.started_mono ?? next.server_mono)) + " · " + next.packets
       + " 个样本 · 接收抖动 " + next.jitter_ms + " ms"
     : next.owner ? "已认领 " + next.owner : "等待设备认领。";
-  if (next.state !== "locked") {
+  if (!online || next.state !== "locked") {
+    element("live-tempo").parentElement!.dataset.idle = "true";
+    showJump();
+    element<HTMLMeterElement>("live-tone").value = 0;
     element("live-tempo").textContent = "—";
     lights.forEach(light => light.classList.remove("active"));
   }

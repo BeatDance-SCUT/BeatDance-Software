@@ -80,24 +80,24 @@ let timing: {marks: Marks; report: TimingReport; baseline_algorithm: string} | n
 
 const hero = document.querySelector<HTMLElement>(".hero")!;
 const lightField = createLightField(element<HTMLCanvasElement>("sculpture"));
-const darkSystem = window.matchMedia("(prefers-color-scheme: dark)");
-let preference: string | null = null;
-try { preference = localStorage.getItem("beatdance-theme"); } catch { /* Storage can be disabled. */ }
-function applyTheme() {
-  const dark = preference === "dark" || (preference !== "light" && darkSystem.matches);
-  document.documentElement.dataset.theme = dark ? "dark" : "light";
-  element("theme").setAttribute("aria-pressed", String(dark));
-  element("theme").setAttribute("aria-label", "暗色主题");
-  element("theme-label").textContent = dark ? "暗色" : "亮色";
+window.addEventListener("studio-theme", () => {
   drawScore();
   if (timing) showTiming(timing.marks, timing.report);
-}
-element("theme").addEventListener("click", () => {
-  preference = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-  try { localStorage.setItem("beatdance-theme", preference); } catch { /* Keep the selection for this visit. */ }
-  applyTheme();
 });
-darkSystem.addEventListener("change", applyTheme);
+
+const timeline = element("timeline");
+const scanBand = timeline.querySelector<HTMLElement>(".scan-band")!;
+const scrubTip = element("scrub-tip");
+timeline.addEventListener("pointermove", event => {
+  if (seek.disabled) return;
+  const rect = timeline.getBoundingClientRect();
+  const fraction = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+  scrubTip.textContent = clockTime(fraction * Number(seek.max));
+  scrubTip.style.left = Math.max(25, Math.min(rect.width - 25, fraction * rect.width)) + "px";
+  scrubTip.hidden = false;
+});
+timeline.addEventListener("pointerleave", () => {scrubTip.hidden = true;});
+timeline.addEventListener("pointerup", event => {if (event.pointerType === "touch") scrubTip.hidden = true;});
 
 async function readJson<T>(url: string): Promise<T> {
   const response = await fetch(url);
@@ -187,16 +187,40 @@ function drawScore() {
   }
 }
 
+const pendulum = document.querySelector<HTMLElement>(".pendulum")!;
+const cymbal = document.querySelector<HTMLElement>(".cymbal")!;
+const gesture = document.querySelector<HTMLElement>(".gesture-sequence")!;
+const choices = [...document.querySelectorAll<HTMLButtonElement>(".gesture-controls button")];
+for (const choice of choices) {
+  choice.onclick = () => {
+    const strong = choice.dataset.force === "strong";
+    for (const button of choices) button.setAttribute("aria-pressed", String(button === choice));
+    gesture.dataset.force = choice.dataset.force;
+    gesture.querySelector("figcaption")!.textContent = strong
+      ? "重挥示意 · 同样的节奏，挥动更有力时踩镲更明亮。"
+      : "轻挥示意 · 动作较轻时，踩镲音色偏暗。";
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.dataset.motion === "reduce") return;
+    gesture.querySelectorAll<HTMLElement>(".gesture-cell > span:first-child").forEach((symbol, i) => {
+      symbol.getAnimations().forEach(animation => animation.cancel());
+      symbol.animate([{transform: "scale(.83)", opacity: .45}, {transform: "scale(1)", opacity: 1}],
+        {duration: 320, delay: i * 100, easing: "cubic-bezier(.18,.8,.22,1)", fill: "backwards"});
+    });
+  };
+}
+
 function updateStage(time: number) {
   const duration = composition?.duration_s ?? 0;
   seek.value = String(time);
   seek.setAttribute("aria-valuetext", clockTime(time));
   seekTime.textContent = clockTime(time) + " / " + clockTime(duration);
   cursor.style.left = (duration ? time / duration * 100 : 0) + "%";
+  scanBand.style.left = cursor.style.left;
   const state = composition?.states.findLast(entry => entry.at_s <= time);
   const beat = state?.state === "locked"
     ? audible.findLast(entry => entry.target_s <= time && entry.target_s >= state.at_s)
     : undefined;
+  const struck = beat && !audio.paused && time - beat.target_s < .16 && time < (beat.cutoff_s ?? duration);
+  scanBand.classList.toggle("struck", Boolean(struck));
   lightField.setPlayhead(time, time === 0 && audio.paused);
   const activeCue = composition?.material.cues.findLastIndex(cue => cue.at_s <= time);
   Array.from(cueButtons.children).forEach((button, index) => {
@@ -220,6 +244,9 @@ function updateStage(time: number) {
   element("tempo").textContent = beat ? String(Math.round(beat.drum_bpm)) : "—";
   const tone = beat ? Math.round(beat.brightness * 100) : 0;
   element("brightness").textContent = beat ? String(tone) : "—";
+  const angle = beat ? (beat.beat % 2 ? -26 : 26) : 0;
+  pendulum.style.setProperty("--swing", angle + "deg");
+  cymbal.style.setProperty("--spread", String(tone / 100));
   element<HTMLProgressElement>("tone-meter").value = tone;
   element("bar").textContent = beat ? "第 " + beat.bar + " 小节 / 第 " + beat.beat + " 拍" : "—";
   lamps.forEach((lamp, index) => lamp.classList.toggle("lit", index + 1 === beat?.beat));
@@ -564,7 +591,6 @@ log.addEventListener("click", () => {
   save(url, "-events.json");
   window.setTimeout(() => URL.revokeObjectURL(url), 5000);
 });
-applyTheme();
 new ResizeObserver(drawScore).observe(canvas);
 void initialize();
 

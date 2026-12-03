@@ -30,11 +30,21 @@ function updatePreferences() {
   savePreferences(choice);
   audio?.setVolume(choice.mute ? 0 : choice.volume);
 }
+function showVolume() {
+  document.querySelector<HTMLElement>(".speaker-print")!.style.setProperty("--volume", input("live-volume").value);
+  element("volume-label").textContent = Math.round(input("live-volume").valueAsNumber * 100) + "%";
+}
+showVolume();
+input("live-volume").addEventListener("input", showVolume);
 for (const id of ["reduce-motion", "hide-lamps", "mute-live", "live-volume"]) input(id).oninput = updatePreferences;
 
 async function storage() {
   const [info, works] = await Promise.all([request<Storage>("/api/storage"),
     request<{id: string; title: string; archived: number}[]>("/api/works")]);
+  const total = info.database_bytes + info.raw_bytes;
+  const strip = document.querySelector<HTMLElement>(".storage-strip")!;
+  strip.style.setProperty("--database-share", (total ? 100 * info.database_bytes / total : 0) + "%");
+  strip.hidden = total === 0;
   element("storage-summary").textContent = info.counts.works + " 个作品 · " + info.counts.takes + " 次演奏 · 索引 "
     + mb(info.database_bytes) + " · 原始记录 " + mb(info.raw_bytes) + " · 磁盘可用 " + mb(info.free_bytes);
   element("restore-status").textContent = info.restore_result ?? (info.restore_pending ? "已安排在下次启动还原。" : "");
@@ -72,6 +82,14 @@ bind("output-test", async () => {
   await audio.context.resume();
   audio.setVolume(preferences().volume);
   audio.audition(.75);
+  const speaker = document.querySelector<HTMLElement>(".speaker-print")!;
+  if (!preferences().reduce && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    speaker.querySelectorAll("i").forEach((ring, i) => {
+      ring.getAnimations().forEach(animation => animation.cancel());
+      ring.animate([{opacity: .15, translate: "-4px 0"}, {opacity: 1, translate: "0 0"}],
+        {duration: 420, delay: i * 85});
+    });
+  }
   const context = audio.context;
   const output = context.outputLatency ? " · 输出延迟估计 " + Math.round(context.outputLatency * 1000) + " ms" : "";
   element("output-detail").textContent = context.state === "running"

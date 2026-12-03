@@ -1,3 +1,4 @@
+import {recordSleeve} from "./cover.js";
 import {renderWav, type Beat, type Cue} from "./audio.js";
 import {describe, drawChart, groupBars, nearestBar, type Bar} from "./analysis.js";
 import {binary, download, element, request, timeLabel} from "./local.js";
@@ -103,12 +104,22 @@ function drawList() {
     if (text && !search.includes(text)) continue;
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = (entry.favorite ? "★ " : "") + entry.title + " · " + timeLabel(entry.summary.duration);
+    const cover = document.createElement("canvas");
+    cover.setAttribute("aria-hidden", "true");
+    recordSleeve(cover, entry.summary);
+    const caption = document.createElement("span");
+    const title = document.createElement("strong");
+    title.textContent = (entry.favorite ? "★ " : "") + entry.title;
+    const meta = document.createElement("small");
+    meta.textContent = entry.updated.slice(0, 10) + " · " + timeLabel(entry.summary.duration);
+    caption.append(title, meta);
+    button.append(cover, caption);
     button.setAttribute("aria-pressed", String(entry.id === work?.id));
     button.onclick = () => void loadWork(entry.id).catch(status);
     list.append(button);
   }
-  if (!list.childElementCount) list.textContent = "没有符合条件的作品。素材页和现场记录可保存作品。";
+  if (!list.childElementCount) list.textContent = catalog.length ? "没有匹配的作品，可修改搜索或显示归档作品。" : "作品库为空。";
+  element("library-welcome").hidden = Boolean(work || catalog.length);
 }
 
 async function loadCatalog() {
@@ -132,7 +143,11 @@ function buildEditor(detail: Work) {
   bars = groupBars(body.beats, body.duration);
   select("bar-select").replaceChildren(new Option("全部", ""), ...bars.map(bar => new Option(bar.label, bar.key)));
   const notes = bars.reduce((count, bar) => count + bar.beats.length, 0);
+  const coverSummary = {bars: bars.length, beats: notes, tone: null,
+    bpm: notes ? bars.reduce((sum, bar) => sum + bar.beats.reduce((n, b) => n + b.drum_bpm, 0), 0) / notes : null};
   const currentEntry = catalog.find(entry => entry.id === detail.id);
+  recordSleeve(element<HTMLCanvasElement>("record-cover"),
+    currentEntry && detail.revision === detail.head ? currentEntry.summary : coverSummary, body.beats, body.duration);
   element("work-stats").textContent = detail.head === detail.revision && currentEntry
     ? describeStats(currentEntry.summary) : bars.length + " 小节 · " + notes + " 拍 · " + body.duration.toFixed(2) + " 秒";
   element("chart-detail").textContent = "点图可选中小节，也可使用下方的小节菜单。";
@@ -383,6 +398,7 @@ canvas.onclick = event => {
   const bar = nearestBar(bars, (event.clientX - rect.left) / rect.width * current().body.duration);
   if (bar) chooseBar(bar);
 };
+window.addEventListener("studio-theme", positionChart);
 new ResizeObserver(positionChart).observe(canvas);
 
 async function initialize() {

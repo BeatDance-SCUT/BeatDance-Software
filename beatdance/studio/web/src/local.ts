@@ -63,9 +63,6 @@ export function applyPreferences() {
   const settings = preferences();
   document.documentElement.dataset.motion = settings.reduce ? "reduce" : "";
   document.documentElement.dataset.lamps = settings.hideLamps ? "off" : "";
-  let theme: string | null = null;
-  try {theme = localStorage.getItem("beatdance-theme");} catch { /* Browser storage may be unavailable. */ }
-  document.documentElement.dataset.theme = theme ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   return settings;
 }
 export function savePreferences(value: Preferences) {
@@ -73,4 +70,30 @@ export function savePreferences(value: Preferences) {
   applyPreferences();
 }
 applyPreferences();
-window.addEventListener("storage", applyPreferences);
+const themeKey = "beatdance-theme";
+const systemTheme = matchMedia("(prefers-color-scheme: dark)");
+const themeButton = element<HTMLButtonElement>("theme");
+let preference: string | null = null;
+function readTheme() {
+  try { preference = localStorage.getItem(themeKey); } catch { /* Use the current tab selection. */ }
+}
+function applyTheme() {
+  const dark = preference === "dark" || (preference !== "light" && systemTheme.matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  themeButton.setAttribute("aria-pressed", String(dark));
+  themeButton.title = dark ? "切换到亮色" : "切换到暗色";
+  element("theme-label").textContent = dark ? "暗色" : "亮色";
+  window.dispatchEvent(new Event("studio-theme"));
+}
+readTheme();
+applyTheme();
+themeButton.onclick = () => {
+  preference = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  try { localStorage.setItem(themeKey, preference); } catch { /* Apply locally. */ }
+  applyTheme();
+};
+systemTheme.addEventListener("change", applyTheme);
+window.addEventListener("storage", event => {
+  if (event.key === themeKey || event.key === null) {readTheme(); applyTheme();}
+  if (event.key === preferencesKey || event.key === null) applyPreferences();
+});
