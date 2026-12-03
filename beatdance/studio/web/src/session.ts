@@ -1,6 +1,6 @@
 import {LiveAudio, renderWav, type Beat} from "./audio.js";
 import {Instrument, type InstrumentStatus} from "./instrument.js";
-import {download, element, openSession, request, timeLabel} from "./local.js";
+import {download, element, openSession, preferences, request, timeLabel} from "./local.js";
 
 interface Source {ip: string; gyro_dps: number}
 interface Status extends InstrumentStatus {
@@ -36,6 +36,7 @@ interface Receipt {
   clock?: string;
   audio_s?: number;
   cancelled?: boolean;
+  reason?: string;
 }
 interface Take {
   snapshot: string | {profile: string};
@@ -71,6 +72,8 @@ let cursor = 0;
 let takeId = "";
 let activeAudioId = "";
 let desiredControl = false;
+let leaving = false;
+let flushing = false;
 let startKey: string | undefined;
 let shownLast: string | null = null;
 let previewUrl: string | undefined;
@@ -103,13 +106,19 @@ function record(id: string, receipt: Receipt) {
 }
 
 async function flushReceipts() {
-  for (const [id, rows] of pending) {
-    pending.delete(id);
-    try {
-      for (let i = 0; i < rows.length; i += 40) await send("receipts", {id, receipts: rows.slice(i, i + 40)});
-    } catch {
-      pending.set(id, [...rows, ...(pending.get(id) ?? [])]);
+  if (flushing) return;
+  flushing = true;
+  try {
+    for (const [id, rows] of [...pending]) {
+      pending.delete(id);
+      try {
+        for (let i = 0; i < rows.length; i += 40) await send("receipts", {id, receipts: rows.slice(i, i + 40)});
+      } catch {
+        pending.set(id, [...rows, ...(pending.get(id) ?? [])]);
+      }
     }
+  } finally {
+    flushing = false;
   }
 }
 
@@ -138,9 +147,10 @@ function acceptEvent(event: LiveEvent, backlog: boolean) {
   if (backlog || !status?.controller || status.id !== event.performance_id) return;
   const timing = offset === undefined ? undefined : audio?.timing(event.target_mono - offset);
   activeAudioId = event.performance_id;
-  const scheduled = timing && (audio?.play(event.seq, beat, timing.at) ?? false);
+  const muted = preferences().mute;
+  const scheduled = !muted && timing && (audio?.play(event.seq, beat, timing.at) ?? false);
   record(event.performance_id, {seq: event.seq, kind: scheduled ? "scheduled" : "missed",
-    at_s: beat.target_s, clock: timing?.clock, audio_s: timing?.at});
+    reason: muted ? "muted" : undefined, at_s: beat.target_s, clock: timing?.clock, audio_s: timing?.at});
 }
 
 function update(next: Status) {
@@ -190,6 +200,7 @@ function update(next: Status) {
 
 async function connect() {
   await openSession();
+  if (leaving) return;
   const url = new URL("/api/stream", location.href);
   url.protocol = "ws:";
   url.searchParams.set("client", client);
@@ -198,7 +209,7 @@ async function connect() {
   const connection = new WebSocket(url);
   ws = connection;
   connection.onopen = () => {
-    if (desiredControl) void send("control").then(update).catch(notify);
+    if (desiredControl) void recoverControl();
   };
   connection.onmessage = event => {
     const packet = JSON.parse(event.data) as {status: Status; events: LiveEvent[]; backlog: boolean};
@@ -210,15 +221,29 @@ async function connect() {
       stopAudio(status.server_mono - (status.started_mono ?? status.server_mono));
       update({...status, controller: false});
     }
-    setTimeout(() => void connect().catch(notify), 750);
+    if (!leaving) setTimeout(() => void connect().catch(notify), 750);
   };
+}
+
+async function recoverControl() {
+  try {
+    await synchronize();
+    update(await send("control"));
+  } catch (error) {notify(error);}
 }
 
 async function useAudio() {
   audio ??= new LiveAudio();
   await audio.context.resume();
+  refreshVolume();
   if (audio.context.state !== "running") throw new Error("无法启用声音，请检查浏览器和输出设备。");
 }
+
+function refreshVolume() {
+  const settings = preferences();
+  audio?.setVolume(settings.mute ? 0 : settings.volume);
+}
+window.addEventListener("storage", refreshVolume);
 
 function handle(action: () => Promise<unknown>) {
   return () => {
@@ -335,6 +360,14 @@ void loadTakes().catch(notify);
 setInterval(() => void flushReceipts(), 350);
 setInterval(() => { if (status?.controller) void synchronize().catch(notify); }, 12_000);
 window.addEventListener("pagehide", () => {
+  leaving = true;
   stopAudio((status?.server_mono ?? 0) - (status?.started_mono ?? 0));
   ws?.close();
+});
+
+window.addEventListener("pageshow", event => {
+  if (event.persisted) {
+    leaving = false;
+    void connect().catch(notify);
+  }
 });

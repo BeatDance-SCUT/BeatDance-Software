@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import sqlite3
 
+JOURNAL_VERSION = 2
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS takes (
     id TEXT PRIMARY KEY, started TEXT NOT NULL, status TEXT NOT NULL,
@@ -33,12 +35,13 @@ class Journal:
         self.path = self.home / "studio.sqlite3"
         with self.connect() as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version > 1:
+            if version > JOURNAL_VERSION:
                 raise ValueError("此作品库由更新的 Studio 创建。")
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA)
-            db.execute("PRAGMA user_version=1")
+            db.execute(f"PRAGMA user_version={JOURNAL_VERSION}")
             db.execute("UPDATE takes SET status='recoverable' WHERE status='recording'")
+            db.execute("PRAGMA trusted_schema=OFF")
 
     @contextmanager
     def connect(self):
@@ -47,6 +50,7 @@ class Journal:
         try:
             with db:
                 db.execute("PRAGMA foreign_keys=ON")
+                db.execute("PRAGMA trusted_schema=OFF")
                 yield db
         finally:
             db.close()

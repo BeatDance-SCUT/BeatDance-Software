@@ -74,6 +74,7 @@ function melodyCrests(beats: readonly Beat[], cues: readonly Cue[], duration: nu
 export function createLightField(canvas: HTMLCanvasElement) {
   const ctx = canvas.getContext("2d");
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  const reducedMotion = () => reduced.matches || document.documentElement.dataset.motion === "reduce";
   let width = 0, height = 0, pixelRatio = 1;
   let visible = true;
   let preview = true;
@@ -88,7 +89,7 @@ export function createLightField(canvas: HTMLCanvasElement) {
   function draw(now: number) {
     frame = 0;
     if (!ctx || !visible || document.hidden || !width || !height) return;
-    const still = reduced.matches;
+    const still = reducedMotion();
     const idle = preview && !still;
     if (!dirty && !idle) return;
     if (now - lastDraw < (idle ? 1000 / 30 : 1000 / 60) - 1) {
@@ -210,6 +211,7 @@ export function createLightField(canvas: HTMLCanvasElement) {
     if (visible) invalidate();
   }).observe(canvas);
   reduced.addEventListener("change", invalidate);
+  new MutationObserver(invalidate).observe(document.documentElement, {attributes: true, attributeFilter: ["data-motion"]});
   document.addEventListener("visibilitychange", invalidate);
 
   return {
@@ -225,13 +227,13 @@ export function createLightField(canvas: HTMLCanvasElement) {
       }
       drums.sort((a, b) => a.at - b.at);
       crests = includeMelody ? melodyCrests(beats, cues, duration) : [];
-      if (!reduced.matches) invalidate();
+      if (!reducedMotion()) invalidate();
     },
     setPlayhead(playhead: number, idle: boolean) {
       if (time === playhead && preview === idle) return;
       time = playhead;
       preview = idle;
-      if (!reduced.matches) invalidate();
+      if (!reducedMotion()) invalidate();
     },
   };
 }

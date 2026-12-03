@@ -51,7 +51,15 @@ MAX_PACKAGE = 20_000_000
 
 
 def portable_digest(value):
-    return sha256(encode(value).encode("utf-8")).hexdigest()
+    def normalized(item):
+        if isinstance(item, dict):
+            return {key: normalized(val) for key, val in sorted(item.items())}
+        if isinstance(item, (tuple, list)):
+            return [normalized(val) for val in item]
+        if isinstance(item, float) and item.is_integer():
+            return int(item)
+        return item
+    return sha256(encode(normalized(value)).encode("utf-8")).hexdigest()
 
 
 def checked_object(obj, name):
@@ -127,6 +135,16 @@ def validate_content(body):
             validate_note(cue["note"], pitched=True)
         if "cutoff_s" in cue and not finite(cue["cutoff_s"], 0, MAX_SECONDS + 2):
             raise ValueError("提示音收音位置无效。")
+    markers = body.get("markers", [])
+    if not isinstance(markers, list) or len(markers) > 20_000:
+        raise ValueError("作品标记格式无效。")
+    for marker in markers:
+        checked_object(marker, "标记")
+        label = marker.get("label")
+        if (not finite(marker.get("at_s"), 0, duration + 1e-6)
+                or not isinstance(label, str) or len(label) > 120
+                or marker.get("kind") not in ("state", "mark")):
+            raise ValueError("作品标记时间或文本无效。")
     if type(body.get("song")) is not bool:
         raise ValueError("旋律开关格式无效。")
     return body
@@ -317,7 +335,7 @@ class Works:
         body = {"beats": beats, "cues": [], "duration": max(.05, take["duration"]), "song": False,
                 "source": "恢复草稿" if take["status"] == "recoverable" else "现场版",
                 "unknown": unknown, "preset": snapshot.get("preset"), "profile": snapshot,
-                "capture": take["capture"], "markers": [
+                "capture": take["capture"] or None, "markers": [
                     {"at_s": event["at_s"], "label": event.get("label") or event.get("reason", ""), "kind": event["kind"]}
                     for event in take["events"] if event["kind"] in ("state", "mark")
                 ]}
@@ -361,7 +379,7 @@ class Works:
         snapshot = {**DEFAULT_SNAPSHOT, **(body.get("profile") or {}), "preset": preset}
         result = arrange(samples_from_frame(frame), guard=True)
         notes = []
-        index, span, target = 0, None, None
+        index, span, target, bar = 0, None, None, 0
         for beat in result["variants"]["motion"]:
             if beat["span"] != span or target is not None and beat["target_s"] - target > 1.4:
                 span, index = beat["span"], 0
@@ -370,7 +388,8 @@ class Works:
                 styled = preset_beat(snapshot, beat, index)
                 index += 1
                 if styled:
-                    notes.append(styled)
+                    bar += styled["beat"] == 1
+                    notes.append({**styled, "bar": bar})
         return {**body, "source": "动作重编", "preset": preset, "song": False, "beats": notes, "cues": [],
                 "unknown": 0, "duration": result["duration_s"], "decisions": {"preset": preset},
                 "markers": [{"at_s": item["at_s"], "label": item["reason"], "kind": "state"}
@@ -397,10 +416,12 @@ class Works:
         if package.get("schema_version") != 1 or package.get("format") != "beatdance-work":
             raise ValueError("作品包版本不受支持。")
         checksum = package.get("checksum")
-        if portable_digest({key: value for key, value in package.items() if key != "checksum"}) != checksum:
+        unsigned = {key: value for key, value in package.items() if key != "checksum"}
+        legacy = sha256(encode(unsigned).encode("utf-8")).hexdigest()
+        if portable_digest(unsigned) != checksum and legacy != checksum:
             raise ValueError("作品包校验失败。")
         asset = checked_object(package.get("asset"), "音源")
-        if asset.get("sha256") != AUDIO_HASH or portable_digest(asset.get("manifest")) != AUDIO_HASH:
+        if asset.get("sha256") != AUDIO_HASH or asset.get("manifest") != AUDIO_MANIFEST:
             raise ValueError("此设备缺少作品使用的音源版本。")
         content = dict(validate_content(package.get("content")))
         data = package.get("raw")
@@ -427,7 +448,8 @@ class Works:
         # Portable settings can drive sound, but cannot assign a person on this PC.
         profile = checked_object(content.get("profile") or {}, "音色参数")
         content["profile"] = {key: profile[key] for key in ("calibration", "sensitivity") if key in profile}
-        return self.create(package["title"], content, "package:" + checksum)
+        title = short_text(package.get("title"), "作品名", 100)
+        return self.create(title, content, "package:" + checksum)
 
     @staticmethod
     def atomic_bytes(path, data):

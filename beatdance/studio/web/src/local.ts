@@ -49,3 +49,28 @@ export async function binary(url: string, upload?: Blob): Promise<Blob> {
   }
   return response.blob();
 }
+
+export interface Preferences {reduce: boolean; hideLamps: boolean; mute: boolean; volume: number}
+const defaults: Preferences = {reduce: false, hideLamps: false, mute: false, volume: .85};
+const preferencesKey = "beatdance-studio-accessibility";
+export function preferences(): Preferences {
+  try {
+    const value = JSON.parse(localStorage.getItem(preferencesKey) ?? "{}") as Partial<Preferences>;
+    return {...defaults, ...value};
+  } catch {return {...defaults};}
+}
+export function applyPreferences() {
+  const settings = preferences();
+  document.documentElement.dataset.motion = settings.reduce ? "reduce" : "";
+  document.documentElement.dataset.lamps = settings.hideLamps ? "off" : "";
+  let theme: string | null = null;
+  try {theme = localStorage.getItem("beatdance-theme");} catch { /* Browser storage may be unavailable. */ }
+  document.documentElement.dataset.theme = theme ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  return settings;
+}
+export function savePreferences(value: Preferences) {
+  localStorage.setItem(preferencesKey, JSON.stringify(value));
+  applyPreferences();
+}
+applyPreferences();
+window.addEventListener("storage", applyPreferences);

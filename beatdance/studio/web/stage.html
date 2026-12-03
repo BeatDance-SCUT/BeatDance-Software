@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>只读投屏 · BeatDance Studio</title>
+  <link rel="stylesheet" href="/studio.css">
+  <link rel="stylesheet" href="/session.css">
+  <script type="module" src="/dist/stage.js"></script>
+</head>
+<body class="session-page projection">
+  <main class="stage live-stage">
+    <div class="stage-content">
+      <h1 class="brand">BeatDance <em>Studio</em></h1>
+      <div class="badges"><span id="stage-state">正在连接</span></div>
+      <output class="live-bpm" id="stage-tempo">—</output><span class="live-unit">BPM</span>
+      <div class="beat-lights" id="stage-lamps" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <label for="stage-tone">音色亮度</label>
+      <meter id="stage-tone" min="0" max="1" value="0"></meter>
+      <button id="full-stage" type="button">全屏投影</button>
+    </div>
+  </main>
+</body>
+</html>

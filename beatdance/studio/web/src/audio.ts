@@ -160,7 +160,8 @@ function playPitchedNote(
 }
 
 function playDrum(context: BaseAudioContext, drums: ReturnType<typeof drumBuffers>,
-                  note: DrumNote, at: number, brightness: number, destination: AudioNode) {
+                  note: DrumNote, at: number, brightness: number, destination: AudioNode,
+                  cutoff?: number) {
   // Align the onset to the export grid so fractional-frame interpolation
   // does not change the timbre of otherwise identical hits.
   const onset = Math.round(at * SAMPLE_RATE) / SAMPLE_RATE;
@@ -182,6 +183,12 @@ function playDrum(context: BaseAudioContext, drums: ReturnType<typeof drumBuffer
   }
   gain.connect(destination);
   source.start(onset);
+  if (cutoff !== undefined && cutoff > onset && cutoff < onset + source.buffer.duration) {
+    const end = Math.min(cutoff + .018, onset + source.buffer.duration);
+    gain.gain.setValueAtTime(gain.gain.value, cutoff);
+    gain.gain.linearRampToValueAtTime(0, end);
+    source.stop(end);
+  }
   return source;
 }
 
@@ -197,7 +204,9 @@ export async function renderWav(beats: Beat[], duration: number, includeSong = t
     if (beat.cancelled_s !== null) continue;
     for (const note of beat.notes) {
       const at = drumOnset(beat, note);
-      if (at < (beat.cutoff_s ?? duration)) playDrum(context, drums, note, at, beat.brightness, context.destination);
+      if (at < (beat.cutoff_s ?? duration)) {
+        playDrum(context, drums, note, at, beat.brightness, context.destination, beat.cutoff_s);
+      }
     }
     if (voices && beat.music) {
       for (const note of beat.music.notes) {
@@ -247,15 +256,21 @@ export async function renderWav(beats: Beat[], duration: number, includeSong = t
 
 export class LiveAudio {
   readonly context = new AudioContext({latencyHint: "interactive"});
+  private volume = .85;
   private drums = drumBuffers(this.context);
   private bus = this.newBus();
   private scheduled = new Map<number, {at: number; end: number; nodes: AudioScheduledSourceNode[]}>();
 
   private newBus() {
     const bus = this.context.createGain();
-    bus.gain.value = 0.86;
+    bus.gain.value = this.volume;
     bus.connect(this.context.destination);
     return bus;
+  }
+
+  setVolume(volume: number) {
+    this.volume = Math.min(1, Math.max(0, volume));
+    this.bus.gain.setTargetAtTime(this.volume, this.context.currentTime, .015);
   }
 
   timing(windowTime: number) {

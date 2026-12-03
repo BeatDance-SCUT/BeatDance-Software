@@ -88,6 +88,7 @@ class Take:
             self.packet_count = 0
             self.seq = 0
             self.segment = 0
+            self.bar = 0
             self.pending = []
             self.history = deque(maxlen=2048)
             self.last_flush = now
@@ -195,6 +196,8 @@ class Take:
         self.preset_index += 1
         if beat is None:
             return
+        if beat["beat"] == 1:
+            self.bar += 1
         target = self.fit.to_host(beat["target_s"])
         if target < now + 0.018:
             self.event("missed", now, target_mono=target, reason="arrived_late")
@@ -202,7 +205,7 @@ class Take:
         # Preserve the note offsets on the take's timeline for exact replay.
         start = target - self.started
         self.event("beat", now, target_mono=target,
-                   beat={**beat, "span": self.segment, "target_s": start})
+                   beat={**beat, "span": self.segment, "bar": self.bar, "target_s": start})
 
     def finish(self, now, status):
         self.interrupt(now, "ended", status)
@@ -321,6 +324,8 @@ class LiveStudio:
         take, self.take = self.take, None
         if take is None:
             return
+        self.last_id = take.id
+        self.recent.extend(take.history)
         try:
             take.csv.close()
             take.write_metadata("stopped")

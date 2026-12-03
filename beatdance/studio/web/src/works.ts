@@ -370,7 +370,8 @@ input("package-file").onchange = async () => {
   if (!file) return;
   try {
     if (file.size > 20_000_000) throw new Error("作品包超过 20 MB。");
-    const detail = await request<Reference>("/api/works/import", JSON.parse(await file.text()));
+    const detail = JSON.parse(await (await binary("/api/works/import",
+      new Blob([file], {type: "application/json"}))).text()) as Reference;
     await loadCatalog();
     await loadWork(detail.id);
     status("作品包已导入，可继续编辑。");

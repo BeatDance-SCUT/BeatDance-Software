@@ -5,6 +5,11 @@ from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
+import sys
+from tempfile import NamedTemporaryFile
+from threading import RLock
+import webbrowser
 from pathlib import Path
 from secrets import compare_digest, token_urlsafe
 from select import select
@@ -18,8 +23,10 @@ from websockets.protocol import OPEN
 from websockets.server import ServerProtocol
 
 from ..paths import PROJECT_ROOT
+from .instance import InstanceLock
 from .journal import Journal, encode
 from .live import RECOVERY_SECONDS, LiveStudio, identity
+from .maintenance import BACKUP_MAX, Maintenance, recover_before_start
 from .materials import DEFAULT_ALGORITHM, MaterialNotFound, Materials
 from .midi import midi_bytes
 from .profiles import PRESETS
@@ -29,12 +36,14 @@ from .works import MAX_PACKAGE, Works, mix_content
 WEB = Path(__file__).with_name("web")
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
+    "/settings": ("settings.html", "text/html; charset=utf-8"),
+    "/stage": ("stage.html", "text/html; charset=utf-8"),
     "/works": ("works.html", "text/html; charset=utf-8"),
     "/live": ("live.html", "text/html; charset=utf-8"),
     "/studio.css": ("studio.css", "text/css; charset=utf-8"),
     "/session.css": ("session.css", "text/css; charset=utf-8"),
 }
-for module in ("studio", "cover", "audio", "timing", "session", "local", "instrument", "works", "analysis"):
+for module in ("studio", "cover", "audio", "timing", "session", "local", "instrument", "works", "analysis", "settings", "stage"):
     ASSETS[f"/dist/{module}.js"] = (f"dist/{module}.js", "text/javascript; charset=utf-8")
 
 
@@ -42,14 +51,37 @@ class StudioServer(ThreadingHTTPServer):
     def __init__(self, port, root=PROJECT_ROOT, *, home=None, recovery_seconds=RECOVERY_SECONDS):
         super().__init__(("127.0.0.1", port), StudioHandler)
         try:
+            root = Path(root).resolve()
+            home = Path(home or root / "data" / "studio").resolve()
+            recordings = root / "data" / "recordings"
+            self.instance = InstanceLock(home)
+            self.operations = RLock()
+            restore_result = recover_before_start(home, recordings)
             self.materials = Materials(root)
-            self.journal = Journal(home or root / "data" / "studio")
-            self.live = LiveStudio(self.journal, root / "data" / "recordings", recovery_seconds)
+            self.journal = Journal(home)
+            self.recover_capture_metadata()
+            self.live = LiveStudio(self.journal, recordings, recovery_seconds)
             self.works = Works(self.journal, self.materials)
+            self.maintenance = Maintenance(self.journal, self.works, recordings, restore_result)
             self.token = token_urlsafe(32)
         except BaseException:
             self.server_close()
             raise
+
+    def recover_capture_metadata(self):
+        from infra.store import read_json, write_json
+        with self.journal.connect() as db:
+            captures = db.execute("SELECT capture FROM takes WHERE status='recoverable'").fetchall()
+        for capture, in captures:
+            if not capture:
+                continue
+            try:
+                path = self.materials.store.capture_path(capture) / "session.json"
+                meta = read_json(path)
+                if meta.get("status") == "recording":
+                    write_json(path, {**meta, "status": "recovered"})
+            except (OSError, ValueError):
+                continue
 
     def server_close(self):
         try:
@@ -57,6 +89,8 @@ class StudioServer(ThreadingHTTPServer):
                 self.live.close()
         finally:
             super().server_close()
+            if hasattr(self, "instance"):
+                self.instance.close()
 
 
 class StudioHandler(BaseHTTPRequestHandler):
@@ -133,6 +167,10 @@ class StudioHandler(BaseHTTPRequestHandler):
                 if not self.authorized():
                     return self.forbidden()
                 self.read_work(url.path, params)
+            elif url.path == "/api/storage":
+                if not self.authorized():
+                    return self.forbidden()
+                self.send_json(self.server.maintenance.storage())
             elif url.path in ASSETS:
                 path, content_type = ASSETS[url.path]
                 self.send_content((WEB / path).read_bytes(), content_type)
@@ -150,9 +188,12 @@ class StudioHandler(BaseHTTPRequestHandler):
             return self.forbidden()
         try:
             path = urlsplit(self.path).path
+            if path == "/api/storage/restore":
+                return self.upload_backup()
             if path.startswith("/api/wav/"):
-                return self.upload_wav(path)
-            if not path.startswith(("/api/live/", "/api/profiles/", "/api/works/")):
+                with self.server.operations:
+                    return self.upload_wav(path)
+            if not path.startswith(("/api/live/", "/api/profiles/", "/api/works/", "/api/storage/")):
                 raise LookupError("找不到该操作。")
             size = int(self.headers.get("Content-Length", 0))
             limit = MAX_PACKAGE if path == "/api/works/import" else 32_768
@@ -161,8 +202,11 @@ class StudioHandler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(size))
             if not isinstance(payload, dict):
                 raise ValueError("请求需要 JSON 对象。")
+            if path.startswith("/api/storage/"):
+                return self.manage_storage(path.removeprefix("/api/storage/"), payload)
             if path.startswith("/api/works/"):
-                self.change_work(path.removeprefix("/api/works/"), payload)
+                with self.server.operations:
+                    self.change_work(path.removeprefix("/api/works/"), payload)
             elif path.startswith("/api/profiles/"):
                 profiles = self.server.live.profiles
                 action = path.removeprefix("/api/profiles/")
@@ -181,6 +225,66 @@ class StudioHandler(BaseHTTPRequestHandler):
             self.send_json({"error": str(error)}, HTTPStatus.NOT_FOUND)
         except (ValueError, OSError, RecursionError, DatabaseError) as error:
             self.bad_request(error)
+
+    def idle_storage(self):
+        if self.server.live.take:
+            raise ValueError("请先结束演奏，再备份或还原。")
+
+    def manage_storage(self, action, data):
+        maintenance = self.server.maintenance
+        if action == "backup":
+            with NamedTemporaryFile(dir=self.server.journal.home, suffix=".zip", delete=False) as file:
+                path = Path(file.name)
+            try:
+                with self.server.operations, self.server.live.lock:
+                    self.idle_storage()
+                    maintenance.backup(path, data.get("raw") is True)
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Length", str(path.stat().st_size))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Disposition", 'attachment; filename="BeatDance-backup.zip"')
+                self.end_headers()
+                from shutil import copyfileobj
+                with path.open("rb") as stream:
+                    copyfileobj(stream, self.wfile)
+            finally:
+                path.unlink(missing_ok=True)
+        elif action == "delete-export":
+            with self.server.operations:
+                maintenance.clear_export(identity(data.get("id")))
+            self.send_json({"ok": True})
+        elif action == "delete-archived":
+            with self.server.operations:
+                maintenance.clear_archived(identity(data.get("id")))
+            self.send_json({"ok": True})
+        elif action == "cancel-restore":
+            with self.server.operations:
+                (self.server.journal.home / "pending-restore.zip").unlink(missing_ok=True)
+            self.send_json({"ok": True})
+        else:
+            raise LookupError("未知存储操作。")
+
+    def upload_backup(self):
+        size = int(self.headers.get("Content-Length", 0))
+        if not 0 < size <= BACKUP_MAX or self.headers.get_content_type() != "application/zip":
+            raise ValueError("请选择 350 MB 以内的 BeatDance 备份 ZIP。")
+        with NamedTemporaryFile(dir=self.server.journal.home, suffix=".zip", delete=False) as file:
+            path = Path(file.name)
+        try:
+            with path.open("wb") as output:
+                remaining = size
+                while remaining:
+                    data = self.rfile.read(min(65536, remaining))
+                    if not data:
+                        raise ValueError("备份上传不完整。")
+                    output.write(data)
+                    remaining -= len(data)
+            with self.server.operations, self.server.live.lock:
+                self.idle_storage()
+                self.send_json(self.server.maintenance.stage(path))
+        finally:
+            path.unlink(missing_ok=True)
 
     def read_work(self, path, params):
         works = self.server.works
@@ -269,7 +373,8 @@ class StudioHandler(BaseHTTPRequestHandler):
         session = cookie.get("studio_session")
         if session is None or not compare_digest(session.value.encode(), self.server.token.encode()):
             return self.forbidden()
-        client = identity(params.get("client", [""])[0])
+        viewer = params.get("view", [""])[0] == "stage"
+        client = None if viewer else identity(params.get("client", [""])[0])
         key = params.get("id", [None])[0]
         since = max(0, int(params.get("since", [0])[0]))
         socket = self.connection
@@ -290,6 +395,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         live = self.server.live
         last_status = 0.0
         first = True
+        visual = None
         try:
             while not live.stop.is_set() and protocol.state is OPEN:
                 readable, _, _ = select([socket], [], [], 0.015)
@@ -307,38 +413,65 @@ class StudioHandler(BaseHTTPRequestHandler):
                     since = events[-1]["seq"]
                 if first or events or status["server_mono"] - last_status >= 0.15:
                     last_status = status["server_mono"]
-                    protocol.send_text(encode({
-                        "version": 1, "status": status, "events": events, "backlog": first,
-                    }).encode("utf-8"))
+                    if viewer:
+                        if status["state"] != "locked":
+                            visual = None
+                        elif events:
+                            for event in events:
+                                if event["kind"] == "cutoff":
+                                    visual = None
+                                if event["kind"] == "beat":
+                                    beat = event["beat"]
+                                    visual = {"beat": beat["beat"], "bpm": beat["drum_bpm"],
+                                              "brightness": beat["brightness"]}
+                        payload = {"version": 1, "state": status["state"], "visual": visual}
+                    else:
+                        payload = {"version": 1, "status": status, "events": events, "backlog": first}
+                    protocol.send_text(encode(payload).encode("utf-8"))
                     flush()
                     first = False
         except OSError:
             pass
         finally:
             with live.lock:
-                if live.controller == client:
+                if client is not None and live.controller == client:
                     # A reconnect with the same id can renew before the lease expires.
                     live.expires = min(live.expires, monotonic() + 0.35)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--root", type=Path, default=PROJECT_ROOT, help="workspace containing data/recordings")
+    parser.add_argument("--port", type=int)
+    parser.add_argument("--root", type=Path, help="workspace containing data/recordings")
     parser.add_argument("--home", type=Path, help="directory for the local Studio database")
     parser.add_argument("--recovery-seconds", type=float, default=RECOVERY_SECONDS)
+    parser.add_argument("--no-browser", action="store_true", help="only start the local server")
     args = parser.parse_args()
-    if args.recovery_seconds < 1:
-        parser.error("--recovery-seconds must be at least one second")
+    packaged = getattr(sys, "frozen", False)
+    appdata = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "BeatDanceStudio"
+    root = args.root or (appdata if packaged else PROJECT_ROOT)
+    port = args.port if args.port is not None else 8765
+    if not 1 <= args.recovery_seconds <= 300:
+        parser.error("--recovery-seconds must be between 1 and 300")
     if not (WEB / "dist" / "studio.js").is_file():
         parser.exit(1, "Build the frontend first: npm --prefix beatdance/studio/web ci "
                        "and npm --prefix beatdance/studio/web run build\n")
-    with StudioServer(args.port, args.root, home=args.home, recovery_seconds=args.recovery_seconds) as server:
-        print(f"BeatDance Studio  http://127.0.0.1:{server.server_port}", flush=True)
-        try:
-            server.serve_forever()
-        except KeyboardInterrupt:
-            pass
+    try:
+        with StudioServer(port, root, home=args.home, recovery_seconds=args.recovery_seconds) as server:
+            url = f"http://127.0.0.1:{server.server_port}"
+            print(f"BeatDance Studio  {url}", flush=True)
+            if packaged and not args.no_browser:
+                webbrowser.open(url + "/settings?first=1")
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                pass
+    except (ValueError, OSError, DatabaseError) as error:
+        print(error, file=sys.stderr)
+        if packaged and not args.no_browser and os.name == "nt":
+            from ctypes import windll
+            windll.user32.MessageBoxW(None, str(error), "BeatDance Studio", 0x10)
+        parser.exit(1)
 
 
 if __name__ == "__main__":

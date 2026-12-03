@@ -12,7 +12,7 @@ npm --prefix beatdance/studio/web run build
 .\.venv\Scripts\python -m beatdance.studio
 ```
 
-在 Edge 或 Chrome 中打开 [本机编曲台](http://127.0.0.1:8765)。首次安装 Python 依赖见下文。前端构建后可离线使用。[第 1 期使用与验证](docs/iterations/Stage1.md)
+在 Edge 或 Chrome 中打开 [本机编曲台](http://127.0.0.1:8765)。首次安装 Python 依赖见下文。前端构建后可离线使用。现场演奏、档案、作品库和备份均可在编曲台打开。Windows 安装与发布验证见[发行说明](docs/iterations/Studio发行与验收.md)。[第 1 期使用与验证](docs/iterations/Stage1.md)
 
 ## 正式采集与算法工作台
 
@@ -54,7 +54,7 @@ python -m venv .venv
 | --- | --- |
 | `infra_app.py`、`infra/` | 采集、历史数据、标注、实验与视频复核 |
 | `beatdance/counting.py` | Loss Longer 计数工厂和回放接口 |
-| `beatdance/studio/` | 跳绳编曲台、因果回放与 WAV 渲染 |
+| `beatdance/studio/` | 运动编曲台、现场演奏、档案、作品库与导出 |
 | `beatdance/running_rhythm.py`、`beatdance/running_steps.py` | 右腕跑步步数和摆臂节律检测 |
 | `beatdance/` | UDP 接收、CSV 处理、信号分析和统一路径 |
 | `scripts/` | UDP 回放、质量检查及真值工具 |
