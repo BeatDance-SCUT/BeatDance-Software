@@ -21,6 +21,10 @@ MIN_LEAD = 0.04
 MAX_DURATION = 600
 TAIL = 0.22
 EPSILON = 1e-9
+PHASE_LIMIT = 0.09
+GUARD_WINDOW = 0.12
+GUARD_ACCEL_RANGE = 0.12
+GUARD_GYRO = 45
 
 
 @dataclass(frozen=True)
@@ -39,11 +43,13 @@ def samples_from_frame(frame):
 class BeatClock:
     """One arrangement's musical phase and precommitted drum and pitch events."""
 
-    def __init__(self, fixed_period=None, fixed_brightness=None):
+    def __init__(self, fixed_period=None, fixed_brightness=None, *, phase_limit=PHASE_LIMIT):
         self.fixed_period = fixed_period
         self.fixed_brightness = fixed_brightness
+        self.phase_limit = phase_limit
         self.beats = []
         self.missed = []
+        self.held = []
         self.bar = 0
         self.stop()
 
@@ -80,13 +86,17 @@ class BeatClock:
         if self.target is None:
             self.target = target
         else:
-            correction = float(np.clip(target - self.target, -0.09, 0.09))
+            correction = float(np.clip(target - self.target, -self.phase_limit, self.phase_limit))
             self.target = max(after, self.target + correction)
 
-    def schedule(self, now, span, period, gyro, brightness):
+    def schedule(self, now, span, period, gyro, brightness, *, hold=False):
         if self.target is None or self.target > now + SCHEDULE_AHEAD:
             return
         beat_period = self.fixed_period or period
+        if hold and self.fixed_period is None:
+            if not self.held or self.held[-1]["target_s"] != self.target:
+                self.held.append({"span": span, "target_s": self.target, "noticed_s": now})
+            return
         if self.target < now + MIN_LEAD - EPSILON:
             # Sparse packets may miss the window. Never insert late notes.
             while self.target < now + MIN_LEAD - EPSILON:
@@ -120,21 +130,25 @@ class RhythmReplay:
     recording is never used to set a tempo or normalize a control value.
     """
 
-    def __init__(self):
+    def __init__(self, *, clock=BeatClock, interval_window=3, guard=False, experiments=False):
         self.counter = new_counter()
         self.max_gap = self.counter.landings.config.max_gap_s
         self.clocks = {
-            "motion": BeatClock(),
-            "fixed-tempo": BeatClock(fixed_period=60 / FIXED_BPM),
-            "fixed-tone": BeatClock(fixed_brightness=FIXED_BRIGHTNESS),
+            "motion": clock(),
+            "fixed-tempo": clock(fixed_period=60 / FIXED_BPM),
+            "fixed-tone": clock(fixed_brightness=FIXED_BRIGHTNESS),
         }
+        self.guard = guard
+        self.guard_samples = deque()
+        self.experiments = experiments
+        self.cycles = []
         self.states = []
         self.confirmations = []
         self.spans = []
         self.previous = None
         self.now = 0.0
         self.offset = 0.0
-        self.intervals = deque(maxlen=3)
+        self.intervals = deque(maxlen=interval_window)
         self.gyro_samples = deque()
         self.state = None
         self.crossing = None
@@ -150,6 +164,8 @@ class RhythmReplay:
 
     def reset_pulse(self, time, state, reason):
         for clock in self.clocks.values():
+            if self.experiments:
+                clock.interrupt(time, reason)
             clock.stop(time)
         self.intervals.clear()
         self.crossing = self.period = self.gyro = self.quiet_since = None
@@ -157,6 +173,7 @@ class RhythmReplay:
 
     def open_span(self, sample, time, reason):
         self.gyro_samples.clear()
+        self.guard_samples.clear()
         self.spans.append({
             "id": len(self.spans), "segment": sample.segment, "reason": reason,
             "start_s": time, "end_s": time, "device_start_s": sample.device_s,
@@ -207,6 +224,8 @@ class RhythmReplay:
         self.period = median([*self.intervals, period])
         if len(completed_cycle) >= 3:
             self.gyro = float(np.percentile(completed_cycle, 85))
+            if self.experiments:
+                self.cycles.append({"at_s": self.now, "gyro_dps": self.gyro})
         self.transition("locked", self.now, "periodic_motion")
         # Corroborate a fresh waveform crossing with a nearby landing estimate.
         nearby = [event.time_s + self.offset for event in confirmed
@@ -214,6 +233,13 @@ class RhythmReplay:
         phase = (time + min(nearby, key=lambda estimate: abs(estimate - time))) / 2 if nearby else time
         for clock in self.clocks.values():
             clock.follow(phase, self.period, self.now)
+
+    def missing_motion_evidence(self, axes, gyro):
+        self.guard_samples.append((self.now, hypot(*axes[:3]), gyro))
+        while self.guard_samples[0][0] < self.now - GUARD_WINDOW:
+            self.guard_samples.popleft()
+        _, acceleration, rotation = zip(*self.guard_samples)
+        return max(acceleration) - min(acceleration) < GUARD_ACCEL_RANGE and max(rotation) < GUARD_GYRO
 
     def push(self, sample):
         if self.finished:
@@ -227,7 +253,14 @@ class RhythmReplay:
         span["samples"] += 1
         confirmed = self.counter.push(sample.device_s, *sample.axes, segment=sample.segment)
         self.log_confirmations(confirmed)
-        self.gyro_samples.append((self.now, hypot(*sample.axes[3:])))
+        if self.experiments:
+            fresh = any(event.span == span["id"] and event.source == "waveform"
+                        and 0 <= self.now - (event.time_s + self.offset) <= 0.14 for event in confirmed)
+            for clock in self.clocks.values():
+                clock.tick(self.now, span["id"], fresh, allow_pickup=len(self.intervals) < 2)
+        gyro = hypot(*sample.axes[3:])
+        self.gyro_samples.append((self.now, gyro))
+        missing_evidence = self.guard and self.missing_motion_evidence(sample.axes, gyro)
         while self.gyro_samples[0][0] < self.now - 2 * MAX_PERIOD:
             self.gyro_samples.popleft()
         for hop in self.counter.last_hops:
@@ -249,7 +282,9 @@ class RhythmReplay:
             low, high = GYRO_ANCHORS
             brightness = FIXED_BRIGHTNESS if self.gyro is None else float(np.clip((self.gyro - low) / (high - low), 0, 1))
             for clock in self.clocks.values():
-                clock.schedule(self.now, span["id"], self.period, self.gyro, brightness)
+                hold = (self.guard and clock.target is not None and
+                        (missing_evidence or clock.target > self.crossing + self.period * 1.25))
+                clock.schedule(self.now, span["id"], self.period, self.gyro, brightness, hold=hold)
 
     def finish(self):
         if self.previous is None:
@@ -271,8 +306,14 @@ class RhythmReplay:
         }
 
 
-def arrange(samples):
-    replay = RhythmReplay()
+def arrange(samples, **options):
+    replay = RhythmReplay(**options)
     for sample in samples:
         replay.push(sample)
-    return replay.finish()
+    result = replay.finish()
+    if replay.experiments:
+        result["completed_cycles"] = replay.cycles
+        result["cues"] = {name: clock.cues for name, clock in replay.clocks.items()}
+    if replay.guard:
+        result["held"] = {name: clock.held for name, clock in replay.clocks.items()}
+    return result

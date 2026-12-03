@@ -163,7 +163,7 @@ select:disabled {
   margin-right: 7px;
 }
 .tools button,
-.material select {
+.composition-control select {
   border: 1px solid var(--line);
   background: var(--panel);
   border-radius: 10px;
@@ -194,17 +194,23 @@ select:disabled {
   color: var(--muted);
   margin-top: 6px;
 }
-.material {
+.composition-controls {
   display: grid;
-  gap: 5px;
-  width: min(310px, 36%);
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 12px;
+  width: min(510px, 53%);
 }
-.material label,
+.composition-control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+}
+.composition-control label,
 .section-head > span {
   font-size: 12px;
   color: var(--muted);
 }
-.material select {
+.composition-control select {
   width: 100%;
   padding: 8px;
   min-height: 40px;
@@ -580,6 +586,51 @@ progress::-webkit-progress-value {
   color: var(--panel);
   font-weight: 650;
 }
+.timing {
+  margin-top: 16px;
+  padding: 16px 20px;
+}
+.timing summary {
+  cursor: pointer;
+}
+.timing > label,
+.timing > input {
+  display: block;
+  margin-top: 10px;
+}
+.timing > details,
+.timing p {
+  margin-top: 10px;
+  color: var(--muted);
+}
+.timing pre,
+#timing-report {
+  overflow-x: auto;
+}
+.timing table {
+  width: 100%;
+  margin-top: 12px;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+}
+.timing th,
+.timing td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+}
+.timing figure {
+  margin: 14px 0 0;
+}
+.timing figcaption {
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+.timing canvas {
+  display: block;
+  width: min(760px, 100%);
+}
 footer {
   display: flex;
   justify-content: space-between;
@@ -675,6 +726,10 @@ footer ul {
   .heading {
     padding-top: 24px;
   }
+  .composition-controls {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
   .hero-copy {
     padding: 23px;
     min-height: 207px;
@@ -702,8 +757,10 @@ footer ul {
     gap: 12px;
     padding-bottom: 16px;
   }
-  .material {
+  .composition-controls {
     width: 100%;
+  }
+  .composition-control {
     grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
     gap: 9px;

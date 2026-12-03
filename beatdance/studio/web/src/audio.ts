@@ -1,11 +1,29 @@
 type PitchedTrack = "melody" | "harmony" | "bass";
+type Voice = PitchedTrack | "pluck" | "grit";
+type DrumTrack = "kick" | "hat" | "rim" | "clap" | "snare" | "wood";
 
-interface PitchedNote {
+export interface PitchedNote {
   track: PitchedTrack;
   midi: number;
   start_s: number;
   end_s: number;
   velocity: number;
+  voice?: Voice;
+}
+
+interface DrumNote {
+  track: DrumTrack;
+  velocity: number;
+  offset_beats?: number;
+}
+
+export interface Cue {
+  kind: "pickup" | "ending";
+  at_s: number;
+  cancelled_s: number | null;
+  cutoff_s?: number;
+  drum?: DrumNote;
+  note?: PitchedNote;
 }
 
 export interface Beat {
@@ -14,17 +32,38 @@ export interface Beat {
   beat: number;
   target_s: number;
   cancelled_s: number | null;
-  jump_spm: number;
+  jump_spm?: number;
   drum_bpm: number;
   brightness: number;
   gyro_dps: number | null;
-  notes: Array<{track: "kick" | "hat"; velocity: number}>;
-  music?: {chord: string; cutoff_s?: number; notes: PitchedNote[]};
+  cutoff_s?: number;
+  notes: DrumNote[];
+  section?: "intro" | "resume" | "theme";
+  music?: {chord: string; phrase_bar?: number | null; cutoff_s?: number;
+    release_s?: Partial<Record<PitchedTrack, number>>; notes: PitchedNote[]};
 }
 
 const SAMPLE_RATE = 44_100;
 const KICK_LENGTH = 0.18;
 const HAT_LENGTH = 0.095;
+export const MIN_PITCH_DURATION = 0.012;
+
+const drumLevels: Record<DrumTrack, number> = {
+  kick: 0.75, hat: 0.50, rim: 0.48, clap: 0.47, snare: 0.53, wood: 0.48,
+};
+
+function percussion(context: OfflineAudioContext, duration: number, shape: (time: number, noise: number) => number) {
+  const buffer = context.createBuffer(1, Math.ceil(duration * SAMPLE_RATE), SAMPLE_RATE);
+  const samples = buffer.getChannelData(0);
+  let seed = 20261203;
+  for (let i = 0; i < samples.length; i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    const time = i / SAMPLE_RATE;
+    const envelope = Math.min(time / 0.0015, 1, (duration - time) / 0.012);
+    samples[i] = envelope * shape(time, 2 * seed / 0x1_0000_0000 - 1);
+  }
+  return buffer;
+}
 
 function drumBuffers(context: OfflineAudioContext) {
   const kick = context.createBuffer(1, Math.ceil(KICK_LENGTH * SAMPLE_RATE), SAMPLE_RATE);
@@ -46,13 +85,22 @@ function drumBuffers(context: OfflineAudioContext) {
     const release = Math.min((HAT_LENGTH - time) / 0.02, 1);
     hatSamples[index] = (2 * seed / 0x1_0000_0000 - 1) * attack * Math.exp(-time * 38) * release;
   }
-  return {kick, hat};
+  const tone = (hz: number, time: number) => Math.sin(2 * Math.PI * hz * time);
+  const wood = percussion(context, .075, (t, n) => (.6 * tone(790, t) + .2 * tone(1120, t) + .14 * n) * Math.exp(-74 * t));
+  const rim = percussion(context, .085, (t, n) => (.56 * tone(490, t) + .24 * tone(1190, t) + .19 * n) * Math.exp(-71 * t));
+  const clap = percussion(context, .125, (t, n) => n * (.34 * Math.exp(-34 * t)
+    + .60 * Math.exp(-150 * (t % .011)) * Math.exp(-38 * t)));
+  const snare = percussion(context, .16, (t, n) => .32 * tone(178, t) * Math.exp(-52 * t)
+    + .67 * n * Math.exp(-25 * t));
+  return {kick, hat, rim, clap, snare, wood};
 }
 
-const timbres: Record<PitchedTrack, {partials: number[]; level: number}> = {
+const timbres: Record<Voice, {partials: number[]; level: number}> = {
   melody: {partials: [0, 1, 0.28, 0.13, 0.055], level: 0.18},
   harmony: {partials: [0, 1, 0.12, 0.09], level: 0.040},
   bass: {partials: [0, 1, 0.20], level: 0.14},
+  pluck: {partials: [0, 1, 0.43, 0.22, 0.11], level: 0.14},
+  grit: {partials: [0, 1, 0.58, 0.35, 0.22, 0.15, 0.09], level: 0.15},
 };
 
 function songVoices(context: OfflineAudioContext) {
@@ -61,7 +109,15 @@ function songVoices(context: OfflineAudioContext) {
       wave: context.createPeriodicWave(new Float32Array(partials.length), Float32Array.from(partials)),
       level,
     },
-  ])) as Record<PitchedTrack, {wave: PeriodicWave; level: number}>;
+  ])) as Record<Voice, {wave: PeriodicWave; level: number}>;
+}
+
+export function pitchTiming(note: PitchedNote, cutoff: number, duration: number, release = 0) {
+  const interrupted = note.start_s < cutoff && cutoff < note.end_s && release > 0;
+  return {
+    end: Math.min(duration, interrupted ? cutoff + release : Math.min(note.end_s, cutoff)),
+    interrupted,
+  };
 }
 
 function playPitchedNote(
@@ -69,59 +125,90 @@ function playPitchedNote(
   voice: {wave: PeriodicWave; level: number},
   note: PitchedNote,
   cutoff: number,
+  duration: number,
+  release = 0,
 ) {
   const start = note.start_s;
-  const end = Math.min(note.end_s, cutoff);
-  if (end - start < 0.012) return;
+  const {end, interrupted} = pitchTiming(note, cutoff, duration, release);
+  if (end - start < MIN_PITCH_DURATION) return;
   const envelope = context.createGain();
   const oscillator = context.createOscillator();
-  const attack = Math.min(0.012, (end - start) * 0.28);
-  const release = Math.min(0.07, (end - start) * 0.38);
+  const naturalEnd = interrupted ? note.end_s : end;
+  const attack = Math.min(0.012, (naturalEnd - start) * 0.28);
+  const fade = Math.min(0.07, (naturalEnd - start) * 0.38);
+  const hold = interrupted ? cutoff : end;
+  const decayStart = start + attack;
+  const fadeStart = naturalEnd - fade;
   const peak = note.velocity * voice.level;
   oscillator.frequency.value = 440 * 2 ** ((note.midi - 69) / 12);
   oscillator.setPeriodicWave(voice.wave);
   envelope.gain.setValueAtTime(0, start);
-  envelope.gain.linearRampToValueAtTime(peak, start + attack);
-  envelope.gain.exponentialRampToValueAtTime(peak * 0.38, end - release);
-  envelope.gain.linearRampToValueAtTime(0, end);
+  const attackEnd = Math.min(hold, decayStart);
+  envelope.gain.linearRampToValueAtTime(peak * (attackEnd - start) / attack, attackEnd);
+  if (hold > decayStart) {
+    const decayEnd = Math.min(hold, fadeStart);
+    const fraction = (decayEnd - decayStart) / (fadeStart - decayStart);
+    envelope.gain.exponentialRampToValueAtTime(peak * 0.38 ** fraction, decayEnd);
+  }
+  if (hold > fadeStart) {
+    envelope.gain.linearRampToValueAtTime(peak * 0.38 * (naturalEnd - hold) / fade, hold);
+  }
+  if (interrupted) envelope.gain.linearRampToValueAtTime(0, end);
   oscillator.connect(envelope).connect(context.destination);
   oscillator.start(start);
   oscillator.stop(end);
 }
 
-export async function renderWav(beats: Beat[], duration: number, includeSong = true): Promise<Blob> {
+export function drumOnset(beat: Beat, note: DrumNote) {
+  return beat.target_s + (note.offset_beats ?? 0) * 60 / beat.drum_bpm;
+}
+
+export async function renderWav(beats: Beat[], duration: number, includeSong = true, cues: Cue[] = []): Promise<Blob> {
   const context = new OfflineAudioContext(1, Math.ceil(duration * SAMPLE_RATE), SAMPLE_RATE);
   const drums = drumBuffers(context);
   const voices = includeSong ? songVoices(context) : null;
-  for (const beat of beats) {
-    if (beat.cancelled_s !== null) continue;
+  function playDrum(note: DrumNote, at: number, brightness: number) {
     // Align the onset to the export grid so fractional-frame interpolation
     // does not change the timbre of otherwise identical hits.
-    const onset = Math.round(beat.target_s * SAMPLE_RATE) / SAMPLE_RATE;
+    const onset = Math.round(at * SAMPLE_RATE) / SAMPLE_RATE;
+    const source = context.createBufferSource();
+    source.buffer = drums[note.track];
+    const gain = context.createGain();
+    gain.gain.value = note.velocity * drumLevels[note.track];
+    if (note.track === "hat") {
+      const bright = context.createBiquadFilter();
+      bright.type = "highshelf";
+      bright.frequency.value = 3400;
+      bright.gain.value = -24 + 24 * brightness;
+      const low = context.createBiquadFilter();
+      low.type = "highpass";
+      low.frequency.value = 1500;
+      source.connect(low).connect(bright).connect(gain);
+    } else {
+      source.connect(gain);
+    }
+    gain.connect(context.destination);
+    source.start(onset);
+  }
+  for (const beat of beats) {
+    if (beat.cancelled_s !== null) continue;
     for (const note of beat.notes) {
-      const source = context.createBufferSource();
-      source.buffer = drums[note.track];
-      const gain = context.createGain();
-      gain.gain.value = note.velocity * (note.track === "kick" ? 0.75 : 0.50);
-      if (note.track === "hat") {
-        const bright = context.createBiquadFilter();
-        bright.type = "highshelf";
-        bright.frequency.value = 3400;
-        bright.gain.value = -24 + 24 * beat.brightness;
-        const low = context.createBiquadFilter();
-        low.type = "highpass";
-        low.frequency.value = 1500;
-        source.connect(low).connect(bright).connect(gain);
-      } else {
-        source.connect(gain);
-      }
-      gain.connect(context.destination);
-      source.start(onset);
+      const at = drumOnset(beat, note);
+      if (at < (beat.cutoff_s ?? duration)) playDrum(note, at, beat.brightness);
     }
     if (voices && beat.music) {
       for (const note of beat.music.notes) {
-        playPitchedNote(context, voices[note.track], note, beat.music.cutoff_s ?? duration);
+        playPitchedNote(context, voices[note.voice ?? note.track], note, beat.music.cutoff_s ?? duration,
+                        duration, beat.music.release_s?.[note.track]);
       }
+    }
+  }
+  for (const cue of cues) {
+    if (cue.cancelled_s !== null) continue;
+    if (cue.drum) playDrum(cue.drum, cue.at_s, 0.5);
+    if (cue.note && voices) {
+      playPitchedNote(context, voices[cue.note.voice ?? cue.note.track], cue.note, cue.cutoff_s ?? duration,
+                      duration, cue.cutoff_s === undefined ? 0 : 0.10);
     }
   }
 

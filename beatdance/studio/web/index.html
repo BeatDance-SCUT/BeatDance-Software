@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <title>BeatDance Studio · 跳绳编曲台</title>
+    <title>BeatDance Studio · 运动编曲台</title>
     <link rel="stylesheet" href="/studio.css" />
     <script type="module" src="/dist/studio.js"></script>
   </head>
@@ -32,14 +32,22 @@
     <main class="wrap" id="main">
       <section class="heading">
         <div>
-          <h1>跳绳编曲台<span class="brand-dot">.</span></h1>
-          <p>用跳跃控制鼓速，让挥腕改变音色。</p>
+          <h1>运动编曲台<span class="brand-dot">.</span></h1>
+          <p>用跳绳或跑步记录生成节奏，试听不同编曲。</p>
         </div>
-        <div class="material">
-          <label for="material">演奏素材</label
-          ><select id="material" disabled>
-            <option>正在查找本地记录…</option>
-          </select>
+        <div class="composition-controls">
+          <div class="composition-control">
+            <label for="material">演奏素材</label
+            ><select id="material" disabled>
+              <option>正在查找本地记录…</option>
+            </select>
+          </div>
+          <div class="composition-control">
+            <label for="algorithm">编曲算法</label
+            ><select id="algorithm" disabled>
+              <option>正在载入算法…</option>
+            </select>
+          </div>
         </div>
       </section>
       <section class="hero" aria-labelledby="material-title">
@@ -66,7 +74,7 @@
             </div>
             <div class="score-legend" aria-label="时间线图例">
               <span><i class="swatch"></i>底鼓</span>
-              <span class="hat-key"><i class="swatch"></i>踩镲</span>
+              <span class="hat-key"><i class="swatch"></i>其他打击乐</span>
               <span class="melody-key" id="melody-key" hidden><i class="swatch"></i>旋律</span>
             </div>
             <div class="timeline" id="timeline">
@@ -88,7 +96,7 @@
           <div class="meters">
             <section class="panel meter">
               <div class="section-head">
-                <h2><i class="swatch"></i>底鼓速度</h2>
+                <h2><i class="swatch"></i><span id="tempo-label">节拍速度</span></h2>
                 <span id="bar"></span>
               </div>
               <div class="readout"><strong id="tempo">—</strong> BPM</div>
@@ -154,6 +162,30 @@
           </div>
         </aside>
       </div>
+      <details class="panel timing" id="timing" hidden>
+        <summary>用视频落地标注评估跟拍</summary>
+        <label for="timing-marks">导入落地标注 JSON</label>
+        <input id="timing-marks" type="file" accept=".json,application/json" aria-describedby="timing-guide" />
+        <details id="timing-guide">
+          <summary>标注格式</summary>
+          <p>以当前编曲回放的秒数标注。同步不足时将 aligned 设为 false。可用 unclear 列出落地看不清的时间区间。</p>
+          <pre>{
+  "aligned": true,
+  "sync": "视频与采集时间的对齐方法",
+  "video_fps": 60,
+  "uncertainty_ms": 20,
+  "segments": [
+    {"label": "匀速", "kind": "steady", "start_s": 2, "end_s": 4,
+     "landings_s": [2.1, 2.6, 3.1, 3.6], "unclear": []},
+    {"label": "提速", "kind": "speed-up", "start_s": 4, "end_s": 7,
+     "change_s": 4.1, "target_bpm": 150, "landings_s": [4.1, 4.5, 4.9, 5.3, 5.7]}
+  ]
+}</pre>
+          <p>减速段使用 slow-down。变速收敛要求连续三个鼓点间隔落入目标拍长的 ±10%。</p>
+        </details>
+        <p id="timing-status" role="status"></p>
+        <div id="timing-report"></div>
+      </details>
       <footer>
         <p id="status" role="status">正在读取素材。</p>
         <details id="skips" hidden>

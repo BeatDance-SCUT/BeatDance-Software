@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from ..paths import PROJECT_ROOT
-from .materials import MaterialNotFound, Materials
+from .materials import DEFAULT_ALGORITHM, MaterialNotFound, Materials
 
 
 WEB = Path(__file__).with_name("web")
@@ -18,6 +18,7 @@ ASSETS = {
     "/dist/studio.js": ("dist/studio.js", "text/javascript; charset=utf-8"),
     "/dist/cover.js": ("dist/cover.js", "text/javascript; charset=utf-8"),
     "/dist/audio.js": ("dist/audio.js", "text/javascript; charset=utf-8"),
+    "/dist/timing.js": ("dist/timing.js", "text/javascript; charset=utf-8"),
 }
 
 
@@ -56,8 +57,10 @@ class StudioHandler(BaseHTTPRequestHandler):
             if url.path == "/api/materials":
                 self.send_json(self.server.materials.listing())
             elif url.path == "/api/composition":
-                key = parse_qs(url.query).get("id", ["demo"])[0]
-                self.send_json(self.server.materials.composition(key))
+                params = parse_qs(url.query, keep_blank_values=True)
+                key = next((value for value in params.get("id", []) if value), "demo")
+                algorithm = params.get("algorithm", [DEFAULT_ALGORITHM])[0]
+                self.send_json(self.server.materials.composition(key, algorithm))
             elif url.path in ASSETS:
                 path, content_type = ASSETS[url.path]
                 self.send_content((WEB / path).read_bytes(), content_type)

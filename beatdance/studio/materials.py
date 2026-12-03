@@ -8,12 +8,22 @@ from pathlib import Path
 from infra.store import Store
 
 from ..recordings import capture_mode, load_raw_csv
-from .rhythm import MotionSample, arrange, samples_from_frame
+from .experiments import ROPE_CANDIDATES
+from .rhythm import PRESET, MotionSample, arrange, samples_from_frame
+from .running import RUNNING_CANDIDATES, running_demo
+
+
+DEFAULT_ALGORITHM = PRESET
+ARRANGEMENT_ALGORITHMS = {
+    DEFAULT_ALGORITHM: ("动作跟拍编曲 v1", arrange),
+    **ROPE_CANDIDATES,
+    **RUNNING_CANDIDATES,
+}
 
 
 DEMO = {
     "id": "demo", "title": "一段动作，两种声音", "source": "合成示例",
-    "activity": "同速轻挥、同速重挥、加速、休止与重入", "synthetic": True,
+    "activity": "同速轻挥、同速重挥、加速、休止与重入", "synthetic": True, "mode": "jump-rope",
     "cues": [
         {"at_s": 0, "label": "轻挥"},
         {"at_s": 8, "label": "同速重挥"},
@@ -21,6 +31,18 @@ DEMO = {
         {"at_s": 26, "label": "停跳"},
         {"at_s": 28, "label": "重新入拍"},
     ],
+}
+STOP_DEMO = {
+    **DEMO, "id": "demo-start-stop", "title": "跳绳起停测试",
+    "activity": "120 跳／分，先短停再长停",
+    "cues": [{"at_s": time, "label": label} for time, label in
+             [(0, "开跳"), (14, "短停"), (15, "续跳"), (26, "长停"), (31, "再开跳")]],
+}
+RUN_DEMO = {
+    **DEMO, "id": "demo-running", "title": "跑步风格测试", "mode": "running",
+    "activity": "合成单步网格 · 168 步／分",
+    "cues": [{"at_s": 0.5, "label": "第 1 小节"}, {"at_s": 0.5 + 64 * 60 / 168, "label": "第 17 小节"},
+             {"at_s": 0.5 + 128 * 60 / 168, "label": "第 33 小节"}],
 }
 
 
@@ -45,6 +67,18 @@ def demo_samples():
         phase += tau * speed / (60 * 50)
 
 
+def stop_demo_samples():
+    phase = 0.0
+    for index in range(38 * 50):
+        time = index / 50
+        if 14 <= time < 15 or 26 <= time < 31:
+            yield MotionSample(0, time, (0.0, 0.0, 1.0, 0.0, 0.0, 0.0))
+            continue
+        yield MotionSample(0, time, (0.16 * sin(phase), 0.0, 1.35 + 0.95 * cos(phase),
+                                     200 * sin(phase), 56 * cos(phase), 0.0))
+        phase += tau / 25
+
+
 class Materials:
     def __init__(self, root):
         self.store = Store(root)
@@ -56,12 +90,12 @@ class Materials:
             synthetic = bool(metadata.get("synthetic")) or activity.startswith("synthetic")
             entry = {
                 "id": key, "title": Path(key).name, "source": "合成记录" if synthetic else "本地记录",
-                "activity": activity, "synthetic": synthetic, "cues": [],
+                "activity": activity, "synthetic": synthetic, "cues": [], "mode": capture_mode(metadata),
             }
             if item["error"]:
                 yield entry, "无法读取批次信息。"
                 continue
-            if capture_mode(metadata) == "running" or activity.startswith("静置"):
+            if activity.startswith("静置"):
                 continue
             if metadata.get("status") == "recording":
                 yield entry, "采集尚未结束。"
@@ -80,25 +114,51 @@ class Materials:
             yield entry, None if has_samples else "只有表头，没有样本。"
 
     def listing(self):
-        available, skipped = [DEMO], []
+        available, skipped = [DEMO, STOP_DEMO, RUN_DEMO], []
         for entry, reason in self.entries():
             if reason is None:
                 available.append(entry)
             else:
                 skipped.append({"id": entry["id"], "reason": reason})
-        return {"available": available, "skipped": skipped}
+        return {
+            "available": available, "skipped": skipped,
+            "default_algorithm": DEFAULT_ALGORITHM,
+            "running_algorithms": list(RUNNING_CANDIDATES),
+            "default_running_algorithm": "running-dnb",
+            "algorithms": [
+                {"id": key, "label": label}
+                for key, (label, _) in ARRANGEMENT_ALGORITHMS.items()
+            ],
+        }
 
-    def composition(self, key):
-        if key == DEMO["id"]:
-            return {"material": DEMO, "fixture_version": 1, **arrange(demo_samples())}
+    def composition(self, key, algorithm=DEFAULT_ALGORITHM):
+        if algorithm not in ARRANGEMENT_ALGORITHMS:
+            raise ValueError("找不到这个编曲算法。")
+        _, arrange_samples = ARRANGEMENT_ALGORITHMS[algorithm]
+        if key in {demo["id"] for demo in (DEMO, STOP_DEMO, RUN_DEMO)}:
+            material = next(demo for demo in (DEMO, STOP_DEMO, RUN_DEMO) if demo["id"] == key)
+            self.check_mode(material, algorithm)
+            if material is RUN_DEMO:
+                result = running_demo(algorithm.removeprefix("running-"))
+            else:
+                result = arrange_samples(demo_samples() if material is DEMO else stop_demo_samples())
+            return {
+                "material": material, "fixture_version": 1, "algorithm": algorithm, **result,
+            }
         for material, reason in self.entries():
             if material["id"] == key:
                 if reason is not None:
                     raise ValueError(reason)
+                self.check_mode(material, algorithm)
                 raw = (self.store.capture_path(key) / "imu_raw.csv").read_bytes()
                 frame = load_raw_csv(BytesIO(raw))
                 return {
                     "material": material, "raw_sha256": sha256(raw).hexdigest(),
-                    **arrange(samples_from_frame(frame)),
+                    "algorithm": algorithm, **arrange_samples(samples_from_frame(frame)),
                 }
-        raise MaterialNotFound("找不到这个跳绳记录。")
+        raise MaterialNotFound("找不到这条运动记录。")
+
+    @staticmethod
+    def check_mode(material, algorithm):
+        if (material["mode"] == "running") != (algorithm in RUNNING_CANDIDATES):
+            raise ValueError("请选择与素材运动类型一致的编曲算法。")

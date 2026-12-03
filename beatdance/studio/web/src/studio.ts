@@ -1,5 +1,6 @@
 import {createLightField} from "./cover.js";
-import {renderWav, type Beat} from "./audio.js";
+import {drumOnset, MIN_PITCH_DURATION, pitchTiming, renderWav, type Beat, type Cue} from "./audio.js";
+import {compareTiming, readMarks, type Marks, type TimingReport} from "./timing.js";
 
 type Variant = "motion" | "fixed-tempo" | "fixed-tone";
 type Lock = "waiting" | "seeking" | "locked" | "lost" | "ended";
@@ -8,20 +9,29 @@ interface Material {
   title: string;
   source: string;
   activity: string;
+  mode: "jump-rope" | "running";
   synthetic: boolean;
   cues: Array<{at_s: number; label: string}>;
 }
 interface Composition {
   material: Material;
+  algorithm: string;
   duration_s: number;
-  song?: {key: string};
+  song?: {key: string; progression: string[]} | null;
   states: Array<{at_s: number; state: Lock; reason: string}>;
-  variants: Record<Variant, Beat[]>;
+  variants: Partial<Record<Variant, Beat[]>>;
+  cues?: Partial<Record<Variant, Cue[]>>;
+  sections?: Array<{at_s: number; section: string}>;
+  raw_sha256?: string;
   spans: Array<{rate_hz: number | null}>;
 }
 interface Materials {
   available: Material[];
   skipped: Array<{id: string; reason: string}>;
+  algorithms: Array<{id: string; label: string}>;
+  default_algorithm: string;
+  running_algorithms: string[];
+  default_running_algorithm: string;
 }
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -29,6 +39,7 @@ function element<T extends HTMLElement = HTMLElement>(id: string): T {
 }
 
 const materialSelect = element<HTMLSelectElement>("material");
+const algorithmSelect = element<HTMLSelectElement>("algorithm");
 const variants = element<HTMLFieldSetElement>("variants");
 const audio = element<HTMLAudioElement>("preview");
 const song = element<HTMLInputElement>("song");
@@ -42,6 +53,9 @@ const cursor = element("cursor");
 const canvas = element<HTMLCanvasElement>("score");
 const cueButtons = element("cues");
 const lamps = [...document.querySelectorAll<HTMLElement>(".beats i")];
+const radios = [...variants.querySelectorAll<HTMLInputElement>("input")];
+const timingPanel = element<HTMLDetailsElement>("timing");
+const marksInput = element<HTMLInputElement>("timing-marks");
 const lockLabels: Record<Lock, string> = {
   waiting: "等待样本", seeking: "寻拍", locked: "已锁拍", lost: "休止", ended: "演奏结束",
 };
@@ -49,16 +63,20 @@ const lockLabels: Record<Lock, string> = {
 let composition: Composition | null = null;
 let variant: Variant = "motion";
 let audible: Beat[] = [];
+let cues: Cue[] = [];
 let position = 0;
 let pendingSeek: number | null = null;
 let audioUrl: string | null = null;
-let materialRequest = 0;
+let compositionRequest = 0;
 let mixRequest = 0;
 let animation = 0;
 let resumeAfterMix = false;
+let catalog: Materials;
+let timingRequest = 0;
+let timing: {marks: Marks; report: TimingReport; baseline_algorithm: string} | null = null;
 
 const hero = document.querySelector<HTMLElement>(".hero")!;
-const updateLightField = createLightField(element<HTMLCanvasElement>("sculpture"));
+const lightField = createLightField(element<HTMLCanvasElement>("sculpture"));
 const darkSystem = window.matchMedia("(prefers-color-scheme: dark)");
 let preference: string | null = null;
 try { preference = localStorage.getItem("beatdance-theme"); } catch { /* Storage can be disabled. */ }
@@ -69,6 +87,7 @@ function applyTheme() {
   element("theme").setAttribute("aria-label", "暗色主题");
   element("theme-label").textContent = dark ? "暗色" : "亮色";
   drawScore();
+  if (timing) showTiming(timing.marks, timing.report);
 }
 element("theme").addEventListener("click", () => {
   preference = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
@@ -123,24 +142,45 @@ function drawScore() {
     context.fillRect(x(event.at_s), 0, x(end - event.at_s), bottom);
   });
   const markWidth = Math.max(1, Math.min(5, x(0.11)));
+  const melodyMark = (midi: number, start: number, end: number) => {
+    if (end - start < MIN_PITCH_DURATION) return;
+    const pitch = Math.max(0, Math.min(1, (midi - 60) / 24));
+    const y = bottom - 5 - pitch * (lane - 10);
+    context.fillStyle = color("--melody");
+    context.fillRect(x(start), y, Math.max(1, x(end - start)), 3);
+  };
   for (const beat of audible) {
-    const at = x(beat.target_s);
-    const kickHeight = (lane - 7) * (beat.beat === 1 ? 0.9 : 0.57);
-    context.fillStyle = color("--kick");
-    context.fillRect(at, lane - kickHeight, markWidth, kickHeight);
-    const tail = (lane - 6) * (0.23 + 0.77 * beat.brightness);
-    context.fillStyle = color("--hat");
-    context.fillRect(at, 2 * lane - tail, markWidth, tail);
+    for (const note of beat.notes) {
+      const at = drumOnset(beat, note);
+      if (at >= (beat.cutoff_s ?? duration)) continue;
+      const isKick = note.track === "kick";
+      const height = (lane - 7) * note.velocity * (note.track === "hat" ? 0.4 + beat.brightness : 1);
+      const base = isKick ? lane : 2 * lane;
+      context.fillStyle = color(isKick ? "--kick" : "--hat");
+      context.fillRect(x(at), base - height, markWidth, height);
+    }
     if (showMelody && beat.music) {
-      context.fillStyle = color("--melody");
       for (const note of beat.music.notes) {
         if (note.track !== "melody") continue;
-        const end = Math.min(note.end_s, beat.music.cutoff_s ?? duration);
-        if (end - note.start_s < 0.012) continue;
-        const y = bottom - 5 - ((note.midi - 71) / 10) * (lane - 10);
-        context.fillRect(x(note.start_s), y, Math.max(1, x(end - note.start_s)), 3);
+        const {end} = pitchTiming(note, beat.music.cutoff_s ?? duration, duration, beat.music.release_s?.melody);
+        melodyMark(note.midi, note.start_s, end);
       }
     }
+  }
+  for (const cue of cues) {
+    if (cue.drum) {
+      context.fillStyle = color("--hat");
+      context.fillRect(x(cue.at_s), 2 * lane - 9, markWidth, 9);
+    }
+    if (showMelody && cue.note) {
+      const {end} = pitchTiming(cue.note, cue.cutoff_s ?? duration, duration, 0.10);
+      melodyMark(cue.note.midi, cue.note.start_s, end);
+    }
+  }
+  for (const entry of composition.sections ?? []) {
+    context.fillStyle = color("--ink");
+    context.fillRect(x(entry.at_s), 0, 1, bottom);
+    context.fillText(entry.section === "push" ? "提劲" : "巡航", x(entry.at_s) + 3, 12);
   }
 }
 
@@ -154,15 +194,20 @@ function updateStage(time: number) {
   const beat = state?.state === "locked"
     ? audible.findLast(entry => entry.target_s <= time && entry.target_s >= state.at_s)
     : undefined;
-  updateLightField(time, beat, song.checked, time === 0 && audio.paused);
+  lightField.setPlayhead(time, time === 0 && audio.paused);
   const activeCue = composition?.material.cues.findLastIndex(cue => cue.at_s <= time);
   Array.from(cueButtons.children).forEach((button, index) => {
     const current = String(index === activeCue);
     if (button.getAttribute("aria-current") !== current) button.setAttribute("aria-current", current);
   });
   const key = composition?.song?.key === "C major" ? "C 大调" : composition?.song?.key;
-  const songDetail = !key || !song.checked ? "仅底鼓与踩镲"
-    : beat?.music ? key + " · 当前和弦 " + beat.music.chord : key + " · 电钢琴与贝斯";
+  const phrase = beat?.music?.phrase_bar;
+  const count = composition?.song?.progression.length;
+  const section = beat?.section === "intro" ? "引子" : beat?.section === "resume" ? "续入" : "";
+  const songDetail = !key || !song.checked ? "仅打击乐"
+    : [key, count ? count + " 小节主题" : "", section,
+      beat?.music ? beat.music.chord : "", phrase == null ? "" : "主题第 " + (phrase + 1) + " 小节"]
+      .filter(Boolean).join(" · ");
   const songLabel = element("song-detail");
   if (songDetail !== songLabel.textContent) songLabel.textContent = songDetail;
   const stateElement = element("state");
@@ -227,11 +272,14 @@ async function loadMix(keepPlaying = true) {
   const includeSong = song.checked && Boolean(composition.song);
   song.disabled = !composition.song;
   element("melody-key").hidden = !includeSong;
-  const beats = composition.variants[variant];
+  const beats = composition.variants[variant] ?? [];
+  const scheduledCues = composition.cues?.[variant] ?? [];
   const duration = composition.duration_s;
   const offset = position;
   unloadAudio();
   audible = beats.filter(beat => beat.cancelled_s === null);
+  cues = scheduledCues.filter(cue => cue.cancelled_s === null);
+  lightField.setArrangement(audible, duration, includeSong, cues);
   drawScore();
   setPosition(offset);
   seek.disabled = false;
@@ -240,19 +288,19 @@ async function loadMix(keepPlaying = true) {
   const max = Math.round(Math.max(...rates));
   const frequency = rates.length ? (min === max ? min : min + "–" + max) + " Hz" : "采样率未知";
   element("summary").textContent = audible.length + " 拍 · " + composition.spans.length + " 段连续信号 · " + frequency;
-  if (!audible.length) {
+  if (!audible.length && !cues.some(cue => cue.drum || (includeSong && cue.note))) {
     resumeAfterMix = false;
     status.textContent = "这一版没有形成可播放的连续节拍。可以下载事件日志查看寻拍过程。";
     return;
   }
-  status.textContent = includeSong ? "正在合成鼓点与旋律…" : "正在渲染底鼓与踩镲…";
+  status.textContent = includeSong ? "正在合成鼓点与旋律…" : "正在合成打击乐…";
   try {
-    const wav = await renderWav(beats, duration, includeSong);
+    const wav = await renderWav(beats, duration, includeSong, scheduledCues);
     if (request !== mixRequest) return;
     audioUrl = URL.createObjectURL(wav);
     audio.src = audioUrl;
     play.disabled = download.disabled = false;
-    status.textContent = composition?.material.synthetic ? "当前为合成素材，可独立试听两种动作控制。" : "已就绪。";
+    status.textContent = composition?.material.synthetic ? "合成素材已就绪。" : "已就绪。";
     const resume = resumeAfterMix;
     resumeAfterMix = false;
     if (resume) await playPreview();
@@ -264,12 +312,23 @@ async function loadMix(keepPlaying = true) {
   }
 }
 
-async function loadMaterial(id: string) {
-  const request = ++materialRequest;
+async function loadComposition(keepPosition = false) {
+  const request = ++compositionRequest;
+  const params = new URLSearchParams({id: materialSelect.value, algorithm: algorithmSelect.value});
   ++mixRequest;
   unloadAudio();
+  position = keepPosition ? position : 0;
+  pendingSeek = null;
   composition = null;
   audible = [];
+  cues = [];
+  timing = null;
+  ++timingRequest;
+  timingPanel.hidden = true;
+  element("timing-report").replaceChildren();
+  element("timing-status").textContent = "";
+  marksInput.value = "";
+  lightField.setArrangement(audible, 0, false);
   variants.disabled = log.disabled = song.disabled = true;
   element("melody-key").hidden = true;
   resumeAfterMix = false;
@@ -278,17 +337,18 @@ async function loadMaterial(id: string) {
   element("source").textContent = "素材";
   element("activity").textContent = "";
   element("material-title").textContent = "正在载入";
-  status.textContent = "正在从原始样本生成节拍…";
+  status.textContent = "正在生成编曲…";
   drawScore();
-  setPosition(0);
+  updateStage(0);
   try {
-    const result = await readJson<Composition>("/api/composition?id=" + encodeURIComponent(id));
-    if (request !== materialRequest) return;
+    const result = await readJson<Composition>("/api/composition?" + params);
+    if (request !== compositionRequest) return;
     composition = result;
     const material = composition.material;
     element("source").textContent = material.source;
     element("material-title").textContent = material.title;
     element("activity").textContent = material.activity;
+    element("tempo-label").textContent = material.mode === "running" ? "逐步节拍" : "节拍速度";
     seek.max = String(composition.duration_s);
     cueButtons.replaceChildren(...material.cues.map(cue => {
       const button = document.createElement("button");
@@ -298,12 +358,21 @@ async function loadMaterial(id: string) {
       return button;
     }));
     cueButtons.hidden = !material.cues.length;
+    if (!composition.variants[variant]) variant = "motion";
+    for (const radio of radios) {
+      const offered = Boolean(composition.variants[radio.value as Variant]);
+      radio.closest("label")!.hidden = !offered;
+      radio.checked = radio.value === variant;
+    }
+    variants.hidden = Object.keys(composition.variants).length === 1;
+    element("mix-title").textContent = variants.hidden ? "试听与导出" : "对照试听";
     variants.disabled = log.disabled = false;
+    timingPanel.hidden = !composition.algorithm.startsWith("rope-clock-");
     await loadMix(false);
   } catch (error) {
-    if (request !== materialRequest) return;
-    element("material-title").textContent = "无法打开素材";
-    status.textContent = error instanceof Error ? error.message : "无法打开素材，请重试。";
+    if (request !== compositionRequest) return;
+    element("material-title").textContent = "无法生成编曲";
+    status.textContent = error instanceof Error ? error.message : "无法生成编曲，请重试。";
   }
 }
 
@@ -312,24 +381,128 @@ function save(url: string, suffix: string) {
   const key = composition.material.id.replaceAll("/", "-");
   const link = document.createElement("a");
   link.href = url;
-  link.download = "beatdance-" + key + suffix;
+  link.download = "beatdance-" + key + "-" + composition.algorithm + suffix;
   document.body.append(link);
   link.click();
   link.remove();
 }
 
+function showTiming(marks: Marks, report: TimingReport) {
+  const ms = (value: number | null) => value === null ? "—" : (value * 1000).toFixed(1);
+  const palette = getComputedStyle(document.documentElement);
+  const color = (name: string) => palette.getPropertyValue(name).trim();
+  const colors = [color("--muted"), color("--kick")];
+  const table = document.createElement("table");
+  const headings = table.createTHead().insertRow();
+  const labels = marks.aligned
+    ? ["时段", "算法", "配对／漏拍／多拍", "偏差中位数（ms）", "抖动 MAD（ms）", "变速收敛"]
+    : ["时段", "算法", "落地间隔中位数（ms）", "底鼓间隔中位数（ms）"];
+  for (const label of labels) {
+    const cell = document.createElement("th");
+    cell.scope = "col";
+    cell.textContent = label;
+    headings.append(cell);
+  }
+  const body = table.createTBody();
+  const plots = [];
+  for (const segment of report) {
+    segment.versions.forEach((version, i) => {
+      const base = [segment.label, i === 0 ? "原版" : "当前候选"];
+      const analysis = version.match
+        ? [version.match.pairs.length + "／" + version.match.missed.length + "／" + version.match.extra.length,
+          ms(version.offset_s), ms(version.jitter_mad_s), segment.kind === "steady" ? "—"
+            : version.settling ? version.settling.intervals + " 拍 · " + version.settling.elapsed_s.toFixed(2) + " 秒" : "未收敛"]
+        : [ms(segment.median_landing_interval_s), ms(version.median_kick_interval_s)];
+      const row = body.insertRow();
+      for (const value of [...base, ...analysis]) row.insertCell().textContent = value;
+    });
+    const pairs = segment.versions.flatMap(version => version.match?.pairs ?? []);
+    if (!pairs.length) continue;
+    const figure = document.createElement("figure");
+    const chart = document.createElement("canvas");
+    chart.width = 760;
+    chart.height = 145;
+    chart.setAttribute("role", "img");
+    chart.setAttribute("aria-label", segment.label + "的逐拍偏差分布");
+    const ctx = chart.getContext("2d")!;
+    const scale = Math.ceil(Math.max(0.01, ...pairs.map(pair => Math.abs(pair.offset_s))) * 100) / 100;
+    const middle = 66;
+    ctx.strokeStyle = color("--line");
+    ctx.beginPath();
+    ctx.moveTo(60, middle);
+    ctx.lineTo(746, middle);
+    ctx.stroke();
+    ctx.fillStyle = color("--ink");
+    ctx.font = "12px system-ui";
+    ctx.fillText("+" + ms(scale) + " ms", 3, 20);
+    ctx.fillText("0", 40, middle + 4);
+    ctx.fillText("−" + ms(scale) + " ms", 3, 122);
+    ctx.fillText(segment.start_s.toFixed(1) + " 秒", 60, 141);
+    ctx.fillText(segment.end_s.toFixed(1) + " 秒", 697, 141);
+    segment.versions.forEach((version, i) => {
+      ctx.fillStyle = colors[i];
+      for (const pair of version.match?.pairs ?? []) {
+        const x = 60 + (pair.landing_s - segment.start_s) / (segment.end_s - segment.start_s) * 686;
+        const y = middle - pair.offset_s / scale * 48;
+        if (i === 0) ctx.fillRect(x - 3, y - 3, 6, 6);
+        else {
+          ctx.beginPath();
+          ctx.arc(x, y, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    });
+    const caption = document.createElement("figcaption");
+    caption.textContent = segment.label + " · 方点为原版，圆点为候选 · 正值表示鼓点晚于落地";
+    figure.append(caption, chart);
+    plots.push(figure);
+  }
+  element("timing-report").replaceChildren(table, ...plots);
+}
+
+marksInput.addEventListener("change", async () => {
+  const file = marksInput.files?.[0];
+  const candidate = composition;
+  if (!file || !candidate) return;
+  const request = ++timingRequest;
+  const message = element("timing-status");
+  timing = null;
+  message.textContent = "正在对照原版底鼓…";
+  element("timing-report").replaceChildren();
+  try {
+    const marks = readMarks(await file.text(), candidate.duration_s);
+    const params = new URLSearchParams({id: candidate.material.id, algorithm: catalog.default_algorithm});
+    const baseline = await readJson<Composition>("/api/composition?" + params);
+    if (request !== timingRequest) return;
+    if (baseline.raw_sha256 !== candidate.raw_sha256) throw new Error("原始记录有变动，请重新载入素材。");
+    const report = compareTiming(marks, baseline.variants.motion ?? [], candidate.variants.motion ?? []);
+    timing = {marks, report, baseline_algorithm: baseline.algorithm};
+    showTiming(marks, report);
+    message.textContent = marks.aligned
+      ? "使用「跟随动作」拍点。结果随事件日志导出。"
+      : "同步不足，使用「跟随动作」比较相邻间隔。";
+  } catch (error) {
+    if (request === timingRequest) message.textContent = error instanceof Error ? error.message : "无法读取落地标注。";
+  } finally {
+    if (request === timingRequest) marksInput.value = "";
+  }
+});
+
 async function initialize() {
   try {
     const data = await readJson<Materials>("/api/materials");
+    catalog = data;
     materialSelect.replaceChildren(...data.available.map(item => {
       const stamp = item.id.match(/^(\d{4}-\d{2}-\d{2})\/(\d{2})(\d{2})(\d{2})_/);
       const name = stamp ? stamp[1] + " " + stamp.slice(2).join(":") : item.id.split("/")[0];
-      const label = item.id === "demo" ? item.source + " · " + item.title : item.activity + " · " + name;
+      const label = item.id.startsWith("demo") ? item.source + " · " + item.title
+        : (item.mode === "running" ? "跑步" : item.activity) + " · " + name;
       const option = new Option(label, item.id);
       option.title = item.id === "demo" ? item.activity : item.id;
       return option;
     }));
     materialSelect.disabled = false;
+    updateAlgorithmChoices();
     if (data.skipped.length) {
       element("skips").hidden = false;
       element("skip-heading").textContent = "查看跳过的 " + data.skipped.length + " 个记录";
@@ -339,14 +512,29 @@ async function initialize() {
         return row;
       }));
     }
-    await loadMaterial(materialSelect.value);
+    await loadComposition();
   } catch (error) {
     element("material-title").textContent = "素材载入失败";
     status.textContent = error instanceof Error ? error.message : "无法读取素材。";
   }
 }
 
-materialSelect.addEventListener("change", () => void loadMaterial(materialSelect.value));
+function updateAlgorithmChoices() {
+  const running = catalog.available.find(item => item.id === materialSelect.value)?.mode === "running";
+  const previous = algorithmSelect.value;
+  algorithmSelect.replaceChildren(...catalog.algorithms
+    .filter(item => catalog.running_algorithms.includes(item.id) === running)
+    .map(item => new Option(item.label, item.id)));
+  algorithmSelect.value = [...algorithmSelect.options].some(option => option.value === previous) ? previous
+    : running ? catalog.default_running_algorithm : catalog.default_algorithm;
+  algorithmSelect.disabled = false;
+}
+
+materialSelect.addEventListener("change", () => {
+  updateAlgorithmChoices();
+  void loadComposition();
+});
+algorithmSelect.addEventListener("change", () => void loadComposition(true));
 variants.addEventListener("change", (event) => {
   variant = (event.target as HTMLInputElement).value as Variant;
   void loadMix();
@@ -360,14 +548,15 @@ seek.addEventListener("input", () => setPosition(Number(seek.value)));
 audio.addEventListener("loadedmetadata", () => {
   if (pendingSeek !== null) setPosition(pendingSeek);
 });
-for (const event of ["playing", "pause", "timeupdate", "ended"]) {
+for (const event of ["playing", "pause", "seeked", "timeupdate", "ended"]) {
   audio.addEventListener(event, updatePlayback);
 }
 download.addEventListener("click", () => {
   if (audioUrl) save(audioUrl, "-" + variant + (song.checked && composition?.song ? "-song.wav" : ".wav"));
 });
 log.addEventListener("click", () => {
-  const blob = new Blob([JSON.stringify(composition, null, 2) + "\n"], {type: "application/json"});
+  const data = timing ? {...composition, timing_comparison: timing} : composition;
+  const blob = new Blob([JSON.stringify(data, null, 2) + "\n"], {type: "application/json"});
   const url = URL.createObjectURL(blob);
   save(url, "-events.json");
   window.setTimeout(() => URL.revokeObjectURL(url), 5000);

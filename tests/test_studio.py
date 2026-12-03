@@ -3,10 +3,13 @@
 from dataclasses import replace
 from statistics import median
 import unittest
+from unittest.mock import Mock, patch
 
 from beatdance.paths import PROJECT_ROOT
-from beatdance.studio.materials import Materials, demo_samples
+from beatdance.studio.experiments import ExperimentClock, wrist_layers
+from beatdance.studio.materials import ARRANGEMENT_ALGORITHMS, DEFAULT_ALGORITHM, Materials, demo_samples
 from beatdance.studio.rhythm import BeatClock, MIN_LEAD, arrange
+from beatdance.studio.song import EXTENDED_PHRASE
 
 
 class StudioTests(unittest.TestCase):
@@ -128,6 +131,122 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(len(real["raw_sha256"]), 64)
         self.assertGreater(len(real["variants"]["motion"]), 20)
         self.assertAlmostEqual(real["spans"][0]["rate_hz"], 100, delta=2)
+
+    def test_arrangement_algorithm_catalog_dispatches_the_selected_algorithm(self):
+        materials = Materials(PROJECT_ROOT)
+        listing = materials.listing()
+        self.assertEqual(listing["default_algorithm"], DEFAULT_ALGORITHM)
+        self.assertIn(DEFAULT_ALGORITHM, [entry["id"] for entry in listing["algorithms"]])
+        default = materials.composition("demo")
+        self.assertEqual(default, materials.composition("demo", DEFAULT_ALGORITHM))
+        self.assertEqual(default["algorithm"], DEFAULT_ALGORITHM)
+        with self.assertRaisesRegex(ValueError, "编曲算法"):
+            materials.composition("demo", "missing")
+
+        alternative = Mock(return_value={"variants": {}})
+        with patch.dict(ARRANGEMENT_ALGORITHMS, {"test": ("测试算法", alternative)}):
+            self.assertIn({"id": "test", "label": "测试算法"}, materials.listing()["algorithms"])
+            result = materials.composition("demo", "test")
+        alternative.assert_called_once()
+        self.assertEqual(next(alternative.call_args.args[0]), next(demo_samples()))
+        self.assertEqual(result["algorithm"], "test")
+        self.assertEqual(result["variants"], {})
+
+    def test_start_stop_demo_plays_one_ending_and_resumes_the_next_theme_bar(self):
+        materials = Materials(PROJECT_ROOT)
+        result = materials.composition("demo-start-stop", "rope-start-stop")
+        beats = [beat for beat in result["variants"]["motion"] if beat["cancelled_s"] is None]
+        self.assertEqual([beat["section"] for beat in beats[:5]], ["intro"] * 4 + ["theme"])
+        self.assertEqual({note["track"] for note in beats[0]["music"]["notes"]}, {"bass"})
+        resume = next(i for i, beat in enumerate(beats) if beat["section"] == "resume")
+        self.assertEqual(beats[resume]["music"]["phrase_bar"], (beats[resume - 1]["music"]["phrase_bar"] + 1) % 8)
+        endings = [cue for cue in result["cues"]["motion"] if cue["kind"] == "ending" and cue["cancelled_s"] is None]
+        self.assertEqual(len(endings), 1)
+        self.assertTrue(28 < endings[0]["at_s"] < 31)
+        self.assertTrue(any(beat["section"] == "intro" and beat["target_s"] > 31 for beat in beats))
+        pickups = [cue for cue in result["cues"]["motion"] if cue["kind"] == "pickup" and cue["cancelled_s"] is None]
+        self.assertEqual(len(pickups), 2)
+        for cue in pickups:
+            self.assertTrue(all(abs(beat["target_s"] - cue["at_s"]) >= 0.14 for beat in beats))
+
+    def test_extended_theme_retains_the_next_bar_on_short_resumes_and_cancels_ending_at_eof(self):
+        for bar, next_bar in ((12, 12), (16, 0)):
+            with self.subTest(theme_bar=bar):
+                clock = ExperimentClock(lifecycle=True, phrase=EXTENDED_PHRASE)
+                clock.follow(0, 0.5, 0)
+                for i in range(4 + bar * 4):
+                    clock.schedule(0.42 + i * 0.5, 0, 0.5, 200, 0.5)
+                stop = clock.last_target + 0.12
+                self.assertEqual(clock.beats[-1]["music"]["phrase_bar"], bar - 1)
+                clock.interrupt(stop, "motion_stopped")
+                clock.stop(stop)
+                clock.tick(stop + 1, 0, True, allow_pickup=True)
+                clock.follow(stop + 1.5, 0.5, stop + 1.5)
+                clock.schedule(stop + 1.92, 0, 0.5, 200, 0.5)
+                self.assertEqual(clock.beats[-1]["music"]["phrase_bar"], next_bar)
+                self.assertFalse(clock.cues)
+                stop = clock.last_target + 0.12
+                clock.interrupt(stop, "motion_stopped")
+                clock.stop(stop)
+                clock.tick(stop + 2, 0, False, allow_pickup=True)
+                clock.interrupt(stop + 2, "end_of_recording")
+                self.assertEqual(clock.cues[-1]["cancelled_s"], stop + 2)
+
+    def test_rim_and_wrist_controls_leave_beat_times_identical(self):
+        materials = Materials(PROJECT_ROOT)
+        base = self.demo["variants"]["motion"]
+        timestamps = [(beat["target_s"], beat["cancelled_s"]) for beat in base]
+        for algorithm in ("rope-rim", "rope-rim-fill", "rope-wrist-brightness", "rope-wrist-layer",
+                          "rope-phrase-16", "rope-house", "rope-funk", "rope-half-time"):
+            with self.subTest(algorithm=algorithm):
+                result = materials.composition("demo", algorithm)
+                actual = [(beat["target_s"], beat["cancelled_s"]) for beat in result["variants"]["motion"]]
+                self.assertEqual(actual, timestamps)
+        fill = materials.composition("demo", "rope-rim-fill")["variants"]["motion"]
+        for beat in fill:
+            rims = [note["offset_beats"] for note in beat["notes"] if note["track"] == "rim"]
+            expected = [0] if beat["beat"] in (2, 4) else []
+            if beat["music"]["phrase_bar"] == 7 and beat["beat"] == 4:
+                expected.append(0.5)
+            self.assertEqual(rims, expected)
+        wrist = materials.composition("demo", "rope-wrist-layer")["variants"]
+        self.assertTrue(any(beat.get("wrist_layer") for beat in wrist["motion"]))
+        self.assertFalse(any(beat.get("wrist_layer") for beat in wrist["fixed-tone"]))
+
+    def test_wrist_density_requires_consecutive_bars_and_exits_on_a_downbeat(self):
+        levels = [140, 250, 140, 250, 250, 210, 140, 140, 140]
+        beats = [{"beat": i % 4 + 1, "decided_s": i * 0.5, "section": "theme", "notes": []}
+                 for i in range(len(levels) * 4)]
+        cycles = [{"at_s": i * 0.5 + 0.1, "gyro_dps": levels[i // 4]} for i in range(len(beats))]
+        wrist_layers(beats, cycles, [{"state": "locked", "at_s": 0}], enabled=True)
+        changes = [(i, beat["wrist_layer"]) for i, beat in enumerate(beats) if "wrist_change" in beat]
+        self.assertEqual(changes, [(20, True), (32, False)])
+
+    def test_guard_holds_imminent_beats_when_the_imu_has_gone_quiet(self):
+        materials = Materials(PROJECT_ROOT)
+        result = materials.composition("demo-start-stop", "rope-clock-guard")
+        held = result["held"]["motion"]
+        self.assertEqual(len(held), 2)
+        self.assertTrue(all(14 < event["noticed_s"] < 15 or 26 < event["noticed_s"] < 27 for event in held))
+        audible = {beat["target_s"] for beat in result["variants"]["motion"] if beat["cancelled_s"] is None}
+        self.assertTrue(audible.isdisjoint(event["target_s"] for event in held))
+
+    def test_running_presets_share_every_step_and_switch_at_the_intended_bars(self):
+        materials = Materials(PROJECT_ROOT)
+        choices = materials.listing()["running_algorithms"]
+        results = [materials.composition("demo-running", algorithm) for algorithm in choices]
+        reference = [beat["target_s"] for beat in results[0]["variants"]["motion"]]
+        self.assertEqual(len(reference), 192)
+        for result in results:
+            self.assertEqual([beat["target_s"] for beat in result["variants"]["motion"]], reference)
+        switched = next(result for result in results if result["algorithm"] == "running-dnb-switch")
+        self.assertEqual([(entry["bar"], entry["section"], entry["at_s"]) for entry in switched["sections"]],
+                         [(1, "cruise", reference[0]), (17, "push", reference[64]), (33, "cruise", reference[128])])
+        real = materials.composition("2026-11-16/100706_068655_e52fae57", "running-dnb")
+        self.assertEqual(real["step_source"], "wrist_imu_estimated_single_steps")
+        self.assertGreater(len(real["variants"]["motion"]), 20)
+        with self.assertRaisesRegex(ValueError, "运动类型"):
+            materials.composition("demo", "running-dnb")
 
 
 if __name__ == "__main__":
