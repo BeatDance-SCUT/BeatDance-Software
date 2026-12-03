@@ -5,11 +5,8 @@ from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
-import os
-import sys
 from tempfile import NamedTemporaryFile
 from threading import RLock
-import webbrowser
 from pathlib import Path
 from secrets import compare_digest, token_urlsafe
 from select import select
@@ -441,37 +438,26 @@ class StudioHandler(BaseHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port", type=int)
-    parser.add_argument("--root", type=Path, help="workspace containing data/recordings")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--root", type=Path, default=PROJECT_ROOT, help="workspace containing data/recordings")
     parser.add_argument("--home", type=Path, help="directory for the local Studio database")
     parser.add_argument("--recovery-seconds", type=float, default=RECOVERY_SECONDS)
-    parser.add_argument("--no-browser", action="store_true", help="only start the local server")
     args = parser.parse_args()
-    packaged = getattr(sys, "frozen", False)
-    appdata = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "BeatDanceStudio"
-    root = args.root or (appdata if packaged else PROJECT_ROOT)
-    port = args.port if args.port is not None else 8765
     if not 1 <= args.recovery_seconds <= 300:
         parser.error("--recovery-seconds must be between 1 and 300")
     if not (WEB / "dist" / "studio.js").is_file():
         parser.exit(1, "Build the frontend first: npm --prefix beatdance/studio/web ci "
                        "and npm --prefix beatdance/studio/web run build\n")
     try:
-        with StudioServer(port, root, home=args.home, recovery_seconds=args.recovery_seconds) as server:
+        with StudioServer(args.port, args.root, home=args.home, recovery_seconds=args.recovery_seconds) as server:
             url = f"http://127.0.0.1:{server.server_port}"
             print(f"BeatDance Studio  {url}", flush=True)
-            if packaged and not args.no_browser:
-                webbrowser.open(url + "/settings?first=1")
             try:
                 server.serve_forever()
             except KeyboardInterrupt:
                 pass
     except (ValueError, OSError, DatabaseError) as error:
-        print(error, file=sys.stderr)
-        if packaged and not args.no_browser and os.name == "nt":
-            from ctypes import windll
-            windll.user32.MessageBoxW(None, str(error), "BeatDance Studio", 0x10)
-        parser.exit(1)
+        parser.exit(1, f"{error}\n")
 
 
 if __name__ == "__main__":

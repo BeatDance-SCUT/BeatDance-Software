@@ -21,7 +21,3 @@ Thumbs.db
 /data/datasets/
 /results/experiments/
 /data/studio/
-
-# Local installer outputs and build environments
-/dist/
-/.studio-build/
