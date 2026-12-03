@@ -50,6 +50,46 @@
         <div class="button-row"><button type="button" id="claim">认领腕带</button><button type="button" id="audition">试音</button></div>
       </section>
     </div>
+    <section class="panel session-panel" aria-labelledby="instrument-title">
+      <h2 id="instrument-title">我的乐器</h2>
+      <div class="form-row">
+        <label>演奏者 <select id="profile-select"><option value="">访客</option></select></label>
+        <label>鼓组 <select id="preset-select"></select></label>
+        <label>灵敏度 <input type="number" id="sensitivity" min=".25" max="3" step=".05" value="1"></label>
+      </div>
+      <p id="instrument-summary"></p>
+      <div class="button-row">
+        <button type="button" id="handoff">交接腕带</button>
+        <button type="button" id="tone-light">暗音试听</button>
+        <button type="button" id="tone-bright">亮音试听</button>
+      </div>
+      <details id="profile-detail">
+        <summary>管理档案与校准</summary>
+        <form id="profile-create" class="form-row">
+          <label>新档案名 <input id="profile-name" maxlength="48" required></label>
+          <button type="submit" id="profile-add">新建档案</button>
+        </form>
+        <div class="form-row">
+          <label>佩戴配置 <input id="wear" required maxlength="48" value="默认佩戴"></label>
+          <label>历史配置 <select id="profile-history"></select></label>
+        </div>
+        <div class="button-row">
+          <button type="button" id="profile-save">保存偏好</button>
+          <button type="button" id="profile-undo">撤销更新</button>
+          <button type="button" id="profile-copy">使用历史配置</button>
+          <button type="button" id="calibration-reset">重置校准</button>
+        </div>
+        <p class="hint">以相近速度分别做轻挥和重挥。每组至少采集五个稳定周期。开始下一组前先结束当前组。</p>
+        <div class="button-row">
+          <button type="button" id="calibration-light">采集轻挥</button>
+          <button type="button" id="calibration-strong">采集重挥</button>
+          <button type="button" id="calibration-cancel">取消本组</button>
+          <button type="button" id="calibration-stop">结束本组</button>
+          <button type="button" id="calibration-save">保存校准</button>
+        </div>
+        <p id="calibration-progress" role="status"></p>
+      </details>
+    </section>
     <section class="panel session-panel live-transport" aria-labelledby="take-title">
       <div>
         <h2 id="take-title">演奏录制</h2>

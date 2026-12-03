@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from ipaddress import IPv4Address
 from math import hypot, isfinite
 from select import select
+from sqlite3 import Error as DatabaseError
 from statistics import median
 from threading import Event, RLock, Thread
 from time import monotonic, time
@@ -17,12 +18,14 @@ from ..imu_udp import (
 )
 from ..packet_clock import PacketClock
 from .journal import encode
+from .profiles import (
+    CalibrationRun, Profiles, calibration_result, preset_beat,
+)
 from .rhythm import MAX_DURATION, TAIL, MotionSample, RhythmReplay
 
 LEASE_SECONDS = 4
 RECOVERY_SECONDS = 30
 SOURCE_TIMEOUT = 5
-DEFAULT_SNAPSHOT = {"profile_id": None, "profile": "访客", "preset": "minimal-duo-v1"}
 
 
 def identity(value):
@@ -159,6 +162,7 @@ class Take:
             self.replay = self.make_replay()
             self.fit = DeviceClockFit()
             self.map_shift = device_s
+            self.preset_index = 0
         self.fit.push(device_s - self.map_shift, now)
         replay = self.replay
         beat_clock = replay.clocks["motion"]
@@ -168,6 +172,8 @@ class Take:
         before = len(replay.states)
         replay.push(MotionSample(clock.segment, device_s, axes))
         for state in replay.states[before:]:
+            if state["state"] == "locked" and self.state != "locked":
+                self.preset_index = 0
             if state["state"] in {"lost", "seeking"} and self.state == "locked":
                 self.event("cutoff", now, cutoff_mono=now, reason=state["reason"])
             elif state["state"] == "waiting":
@@ -185,19 +191,18 @@ class Take:
                 self.publish_beat(beat, now)
 
     def publish_beat(self, beat, now):
+        beat = preset_beat(self.snapshot, beat, self.preset_index)
+        self.preset_index += 1
+        if beat is None:
+            return
         target = self.fit.to_host(beat["target_s"])
         if target < now + 0.018:
             self.event("missed", now, target_mono=target, reason="arrived_late")
             return
         # Preserve the note offsets on the take's timeline for exact replay.
         start = target - self.started
-        shift = start - beat["target_s"]
-        music = beat["music"]
-        music = {**music, "notes": [{**note, "start_s": note["start_s"] + shift,
-                                     "end_s": note["end_s"] + shift} for note in music["notes"]]}
         self.event("beat", now, target_mono=target,
-                   beat={**beat, "span": self.segment, "target_s": start,
-                         "span_bar": beat["bar"], "music": music})
+                   beat={**beat, "span": self.segment, "target_s": start})
 
     def finish(self, now, status):
         self.interrupt(now, "ended", status)
@@ -210,6 +215,9 @@ class LiveStudio:
     def __init__(self, journal, recordings, recovery_seconds=RECOVERY_SECONDS):
         self.journal = journal
         self.recordings = recordings
+        self.profiles = Profiles(journal)
+        self.calibration = None
+        self.calibrated = {}
         self.recovery_seconds = recovery_seconds
         self.lock = RLock()
         self.stop = Event()
@@ -256,6 +264,8 @@ class LiveStudio:
         self.sockets.clear()
         self.sources.clear()
         self.owner = None
+        self.calibration = None
+        self.calibrated.clear()
 
     def receive(self, sockets):
         while not self.stop.is_set():
@@ -290,10 +300,16 @@ class LiveStudio:
             self.expire_sources(now)
             if ip in self.sources or len(self.sources) < 32:
                 self.sources[ip] = {"ip": ip, "seen": now, "gyro_dps": min(100000, hypot(sample.gx, sample.gy, sample.gz))}
+            if self.calibration and ip == self.calibration.owner:
+                try:
+                    self.calibration.push(sample, now)
+                except (ValueError, ArithmeticError):
+                    self.calibration = None
+                    self.error = "校准采样异常，请重新尝试。"
             if self.take and ip == self.take.owner:
                 try:
                     self.take.push(sample, now, self.controller is not None)
-                except (ValueError, ArithmeticError, OSError) as error:
+                except (ValueError, ArithmeticError, OSError, DatabaseError) as error:
                     self.fail_take(error)
 
     def expire_sources(self, now):
@@ -309,7 +325,7 @@ class LiveStudio:
             take.csv.close()
             take.write_metadata("stopped")
             self.journal.finish(take.id, "recoverable", max(0, take.last_flush - take.started))
-        except OSError:
+        except (OSError, DatabaseError):
             pass
 
     def finish(self, now, status):
@@ -318,7 +334,7 @@ class LiveStudio:
             return self.last_id
         try:
             take.finish(now, status)
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, DatabaseError) as error:
             self.fail_take(error)
             raise
         self.recent.extend(take.history)
@@ -344,12 +360,14 @@ class LiveStudio:
                             take.interrupt(now, "lost", "signal_gap")
                         elif now - take.last_flush >= 0.25:
                             take.flush(now)
-                except (OSError, ValueError) as error:
+                except (OSError, ValueError, DatabaseError) as error:
                     self.fail_take(error)
 
     def release(self, client, now):
         if self.controller == client:
             self.controller = None
+            self.calibration = None
+            self.calibrated.clear()
             if self.take:
                 self.take.disconnect_at = now
                 self.take.interrupt(now, "paused", "controller_disconnected")
@@ -408,6 +426,40 @@ class LiveStudio:
                 if ip not in self.sources:
                     raise ValueError("该设备暂不可用，请先挥动腕带。")
                 self.owner = ip
+            elif action == "handoff":
+                if self.take:
+                    raise ValueError("请先结束本人的演奏。")
+                self.owner = None
+                self.calibration = None
+                self.calibrated.clear()
+            elif action.startswith("calibrate-"):
+                if self.take:
+                    raise ValueError("请先结束演奏，再校准档案。")
+                self.expire_sources(now)
+                profile_id = identity(data.get("profile_id"))
+                self.profiles.snapshot(profile_id)
+                if action == "calibrate-start":
+                    kind = data.get("kind")
+                    if kind not in ("light", "strong") or self.owner not in self.sources:
+                        raise ValueError("请先认领在线腕带并选择校准组。")
+                    self.error = None
+                    self.calibration = CalibrationRun(self.owner, profile_id, kind, now)
+                elif action == "calibrate-stop":
+                    run = self.calibration
+                    if run is None or run.profile_id != profile_id:
+                        raise ValueError("请先开始校准。")
+                    result = run.result()
+                    self.calibrated[profile_id, run.kind] = result
+                    self.calibration = None
+                elif action == "calibrate-cancel":
+                    self.calibration = None
+                elif action == "calibrate-save":
+                    combined = calibration_result(self.calibrated.get((profile_id, "light")),
+                                                  self.calibrated.get((profile_id, "strong")))
+                    self.profiles.change(profile_id, data, combined)
+                    self.calibrated.clear()
+                else:
+                    raise LookupError("未知校准操作。")
             elif action == "start":
                 key = identity(data.get("id"))
                 if self.take and self.take.id == key:
@@ -423,7 +475,11 @@ class LiveStudio:
                 self.expire_sources(now)
                 if self.owner not in self.sources:
                     raise ValueError("请先认领正在发送数据的腕带。")
-                self.take = Take(self.journal, self.recordings, key, dict(DEFAULT_SNAPSHOT), self.owner, now)
+                if self.calibration is not None:
+                    raise ValueError("请先采完校准组。")
+                profile = data.get("profile_id")
+                snapshot = self.profiles.snapshot(identity(profile) if profile else None, data.get("preset"))
+                self.take = Take(self.journal, self.recordings, key, snapshot, self.owner, now)
                 self.error = None
             elif action == "end":
                 key = identity(data.get("id"))
@@ -459,6 +515,11 @@ class LiveStudio:
             "jitter_ms": round(take.fit.jitter * 1000, 2) if take else None,
             "started_mono": take.started if take else None, "server_mono": now,
             "recovery_seconds": self.recovery_seconds,
+            "instrument": take.snapshot if take else None,
+            "calibrating": ({"profile_id": self.calibration.profile_id, "kind": self.calibration.kind,
+                             "cycles": len(self.calibration.cycles)} if self.calibration else None),
+            "calibrated": [{"profile_id": profile, "kind": kind, **result}
+                           for (profile, kind), result in self.calibrated.items()],
         }
 
     def poll(self, client, key, since):

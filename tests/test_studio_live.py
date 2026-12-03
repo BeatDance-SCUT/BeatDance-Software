@@ -16,7 +16,8 @@ from websockets.sync.client import connect
 from beatdance.imu_udp import IMUSample, FLAT_AXES
 from beatdance.studio.__main__ import StudioServer
 from beatdance.studio.journal import Journal
-from beatdance.studio.live import DEFAULT_SNAPSHOT, Take
+from beatdance.studio.live import Take
+from beatdance.studio.profiles import DEFAULT_SNAPSHOT
 from beatdance.studio.materials import demo_samples
 
 

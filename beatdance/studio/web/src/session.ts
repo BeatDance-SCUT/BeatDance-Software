@@ -1,8 +1,9 @@
 import {LiveAudio, renderWav, type Beat} from "./audio.js";
+import {Instrument, type InstrumentStatus} from "./instrument.js";
 import {download, element, openSession, request, timeLabel} from "./local.js";
 
 interface Source {ip: string; gyro_dps: number}
-interface Status {
+interface Status extends InstrumentStatus {
   controller: boolean;
   controller_busy: boolean;
   listen: [string, number] | null;
@@ -37,6 +38,7 @@ interface Receipt {
   cancelled?: boolean;
 }
 interface Take {
+  snapshot: string | {profile: string};
   id: string;
   started: string;
   status: string;
@@ -145,6 +147,7 @@ function update(next: Status) {
     stopAudio(next.server_mono - (status.started_mono ?? next.server_mono));
   }
   status = next;
+  instrument.update(next);
   const online = Boolean(ws && ws.readyState === WebSocket.OPEN);
   element("live-connection").textContent = online ? "本机已连接" : "正在重连";
   element("live-state").textContent = states[next.state] ?? next.state;
@@ -154,7 +157,7 @@ function update(next: Status) {
   listen.disabled = !next.controller || !!next.id;
   claim.disabled = !next.controller || !!next.id || !next.sources.length;
   audition.disabled = !next.controller || !!next.id;
-  start.disabled = !next.controller || !!next.id || !next.sources.some(source => source.ip === next.owner);
+  start.disabled = !next.controller || !!next.id || !!next.calibrating || !next.sources.some(source => source.ip === next.owner);
   pause.disabled = end.disabled = !next.controller || !next.id;
   pause.textContent = next.paused ? "继续" : "暂停";
   const current = sources.value;
@@ -242,7 +245,7 @@ audition.onclick = handle(async () => {
 start.onclick = handle(async () => {
   await useAudio();
   startKey ??= crypto.randomUUID();
-  update(await send("start", {id: startKey}));
+  update(await send("start", {id: startKey, ...instrument.selection()}));
   startKey = undefined;
 });
 pause.onclick = handle(async () => {
@@ -273,7 +276,8 @@ async function loadTakes() {
     const row = document.createElement("div");
     row.className = "take-row";
     const label = document.createElement("span");
-    label.textContent = new Date(take.started).toLocaleString() + " · " + timeLabel(take.duration)
+    const instrument = typeof take.snapshot === "string" ? JSON.parse(take.snapshot) : take.snapshot;
+    label.textContent = (instrument.profile ?? "访客") + " · " + new Date(take.started).toLocaleString() + " · " + timeLabel(take.duration)
       + (take.status === "recoverable" ? " · 可恢复草稿" : "");
     const play = document.createElement("button");
     play.textContent = "回听";
@@ -308,6 +312,12 @@ function playedBeats(take: Take) {
   });
 }
 
+const instrument = new Instrument(async (action, values) => update(await send(action, values)),
+  async (notes, brightness) => {
+    await useAudio();
+    audio?.audition(brightness, notes);
+  }, notify);
+void instrument.load().catch(notify);
 void connect().catch(notify);
 void loadTakes().catch(notify);
 setInterval(() => void flushReceipts(), 350);

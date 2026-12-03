@@ -20,6 +20,7 @@ from ..paths import PROJECT_ROOT
 from .journal import Journal, encode
 from .live import RECOVERY_SECONDS, LiveStudio, identity
 from .materials import DEFAULT_ALGORITHM, MaterialNotFound, Materials
+from .profiles import PRESETS
 
 
 WEB = Path(__file__).with_name("web")
@@ -29,7 +30,7 @@ ASSETS = {
     "/studio.css": ("studio.css", "text/css; charset=utf-8"),
     "/session.css": ("session.css", "text/css; charset=utf-8"),
 }
-for module in ("studio", "cover", "audio", "timing", "session", "local"):
+for module in ("studio", "cover", "audio", "timing", "session", "local", "instrument"):
     ASSETS[f"/dist/{module}.js"] = (f"dist/{module}.js", "text/javascript; charset=utf-8")
 
 
@@ -108,6 +109,14 @@ class StudioHandler(BaseHTTPRequestHandler):
                 return self.stream(params)
             elif url.path == "/api/clock":
                 self.send_json({"server_mono": monotonic()})
+            elif url.path == "/api/profiles":
+                if not self.authorized():
+                    return self.forbidden()
+                profile = params.get("id", [None])[0]
+                self.send_json({"profiles": self.server.live.profiles.list(),
+                                "history": self.server.live.profiles.history(identity(profile)) if profile else [],
+                                "presets": {key: value["name"] for key, value in PRESETS.items()},
+                                "patterns": {key: value["tracks"] for key, value in PRESETS.items()}})
             elif url.path.startswith("/api/takes"):
                 if not self.authorized():
                     return self.forbidden()
@@ -132,7 +141,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             return self.forbidden()
         try:
             path = urlsplit(self.path).path
-            if not path.startswith("/api/live/"):
+            if not path.startswith(("/api/live/", "/api/profiles/")):
                 raise LookupError("找不到该操作。")
             size = int(self.headers.get("Content-Length", 0))
             if not 0 < size <= 32_768 or self.headers.get_content_type() != "application/json":
@@ -140,8 +149,18 @@ class StudioHandler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(size))
             if not isinstance(payload, dict):
                 raise ValueError("请求需要 JSON 对象。")
-            action = path.removeprefix("/api/live/")
-            self.send_json(self.server.live.command(action, payload))
+            if path.startswith("/api/profiles/"):
+                profiles = self.server.live.profiles
+                action = path.removeprefix("/api/profiles/")
+                if action == "create":
+                    self.send_json({"id": profiles.create(payload.get("name"))})
+                elif action in {"save", "undo"}:
+                    profiles.change(identity(payload.get("id")), payload, undo=action == "undo")
+                    self.send_json({"ok": True})
+                else:
+                    raise LookupError("找不到档案操作。")
+            else:
+                self.send_json(self.server.live.command(path.removeprefix("/api/live/"), payload))
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
             return
         except LookupError as error:

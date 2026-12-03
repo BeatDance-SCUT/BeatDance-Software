@@ -11,7 +11,7 @@ export interface PitchedNote {
   voice?: Voice;
 }
 
-interface DrumNote {
+export interface DrumNote {
   track: DrumTrack;
   velocity: number;
   offset_beats?: number;
@@ -294,10 +294,11 @@ export class LiveAudio {
     return stopped;
   }
 
-  audition(brightness: number) {
-    if (this.context.state !== "running") return;
+  audition(brightness: number, notes: DrumNote[] = [
+    {track: "kick", velocity: .72}, {track: "hat", velocity: .60},
+  ]) {
     const at = this.context.currentTime + .03;
-    playDrum(this.context, this.drums, {track: "kick", velocity: .72}, at, brightness, this.bus);
-    playDrum(this.context, this.drums, {track: "hat", velocity: .60}, at, brightness, this.bus);
+    this.play(-1, {span: 0, bar: 1, beat: 1, target_s: 0, cancelled_s: null, drum_bpm: 120,
+      brightness, gyro_dps: null, notes}, at);
   }
 }
