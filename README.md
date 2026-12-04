@@ -32,6 +32,8 @@ npm --prefix beatdance/studio/web run build
 
 软件接收 ESP32 的六轴 IMU UDP v1 JSON，先保存 CSV，再按所选采集模式逐包计数。跳绳模式显示 Loss Longer 累计计数。跑步模式使用右腕 IMU，显示累计步数、步频、右臂摆动圈数和摆频。停止后可在“数据”页查看整批跑步结果并下载事件 CSV。
 
+填写匿名参与者与计划长度后，采集页可显示运动前的个人节律基线和运动中的短期预测。见[个人运动节律使用与评估](docs/PERSONAL_RHYTHM.md)。
+
 ## 快速启动
 
 在仓库根目录执行：

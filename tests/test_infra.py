@@ -302,13 +302,21 @@ class WorkbenchTests(InfraCase):
         self.assertFalse(app.exception)
 
     def test_running_mode_through_udp_capture_and_event_export(self):
+        from beatdance.rhythm_capture import BASELINE_FILE, ROUND_FILE, load_rounds
+
         app = self.app()
         next(s for s in app.selectbox if s.label == "采集模式").set_value("running")
         next(t for t in app.text_input if t.label == "监听地址").set_value("127.0.0.1")
+        next(t for t in app.text_input if t.label == "匿名参与者").set_value("P-rhythm-test")
         next(n for n in app.number_input if n.label == "UDP 端口").set_value(0)
+        next(n for n in app.number_input if n.label.startswith("节律基线计划长度")).set_value(60)
         next(b for b in app.button if b.label == "开始采集").click().run()
         receiver = app.session_state["infra_receiver"]
         self.addCleanup(receiver.stop)
+        baseline_file = receiver.directory / BASELINE_FILE
+        original = baseline_file.read_bytes()
+        self.assertEqual(read_json(baseline_file)["baseline"]["coordinates"], list(range(5, 61, 5)))
+        self.assertFalse((receiver.directory / ROUND_FILE).exists())
 
         source = PROJECT_ROOT / "data/recordings/2026-11-16/100706_068655_e52fae57/imu_raw.csv"
         columns = ["seq", "t_us", "ax", "ay", "az", "gx", "gy", "gz"]
@@ -340,10 +348,29 @@ class WorkbenchTests(InfraCase):
         metadata = read_json(receiver.directory / "session.json")
         self.assertEqual(metadata["capture_mode"], "running")
         self.assertEqual(metadata["labels"]["activity"], "running")
+        self.assertEqual(baseline_file.read_bytes(), original)
+        completed, = load_rounds(self.store.recordings)
+        self.assertEqual(completed.baseline.source, "collect-first-round")
+        self.assertGreater(sum(point.value is not None for point in completed.points), 0)
+        next(s for s in app.selectbox if s.label == "采集模式").set_value("running")
+        next(t for t in app.text_input if t.label == "匿名参与者").set_value("P-rhythm-test")
+        next(n for n in app.number_input if n.label == "UDP 端口").set_value(0)
+        next(n for n in app.number_input if n.label.startswith("节律基线计划长度")).set_value(60)
+        next(b for b in app.button if b.label == "开始采集").click().run()
+        following = app.session_state["infra_receiver"]
+        self.addCleanup(following.stop)
+        second = read_json(following.directory / BASELINE_FILE)["baseline"]
+        self.assertEqual(second["source"], "personal")
+        self.assertEqual(second["history_round_ids"], [completed.plan.round_id])
+        self.assertTrue(all(value is not None for value in second["values"]))
+        self.assertFalse(app.exception)
         app.sidebar.radio[0].set_value("数据").run()
+        saved_key = f"{receiver.directory.parent.name}/{receiver.capture_id}"
+        next(s for s in app.selectbox if s.label == "查看记录").set_value(saved_key).run()
         self.assertFalse(app.exception)
         self.assertFalse(app.error)
         self.assertTrue(any(b.label == "导出跑步事件 CSV" for b in app.get("download_button")))
+        self.assertTrue(any(b.label == "导出节律轮次 JSON" for b in app.get("download_button")))
 
     def test_ui_creates_dataset_runs_two_configs_and_locates_failure(self):
         app = self.app()
