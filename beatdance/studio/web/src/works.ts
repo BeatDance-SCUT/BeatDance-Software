@@ -2,7 +2,8 @@ import {sports, sportName, runningStyles, type Sport} from "./sport.js";
 import {recordSleeve} from "./cover.js";
 import {renderWav, type Beat, type Cue} from "./audio.js";
 import {describe, drawChart, groupBars, nearestBar, type Bar} from "./analysis.js";
-import {binary, download, element, request, timeLabel} from "./local.js";
+import {binary, download, element, ready, request, timeLabel} from "./local.js";
+import {navigationBack} from "./motion-data.js";
 
 interface Profile {profile_id?: string; profile?: string; wear?: string; profile_version?: number}
 interface Summary {beats: number; bars: number; duration: number; effective_s: number; spm: number | null;
@@ -11,6 +12,7 @@ interface Marker {at_s: number; kind: string; label: string}
 interface Content {
   beats: Beat[]; cues?: Cue[]; duration: number; song: boolean; source: string; preset: string;
   profile?: Profile; markers?: Marker[]; unknown?: number; sport: Sport | null; capture?: string; raw_hash?: string;
+  motion_offset?: number;
 }
 interface Entry {
   id: string; head: string; title: string; archived: number; favorite: number; updated: string; source: string;
@@ -27,6 +29,7 @@ const select = (id: string) => element<HTMLSelectElement>(id);
 const player = element<HTMLAudioElement>("work-audio");
 const canvas = element<HTMLCanvasElement>("analysis-chart");
 const message = element("work-status");
+const returnTo = navigationBack(new URLSearchParams(location.search));
 const names: Record<string, string> = {
   kick: "底鼓", hat: "踩镲", rim: "边击", clap: "拍手", snare: "军鼓", wood: "木鼓",
   melody: "旋律", harmony: "和声", bass: "贝斯",
@@ -76,6 +79,13 @@ function positionChart() {
   drawChart(canvas, bars, work.body.duration, work.body.markers ?? [],
     [Number.isFinite(start) ? start : 0, Number.isFinite(end) ? end : 0],
     chartTracksPlayer ? player.currentTime : 0);
+  const linked = element<HTMLAnchorElement>("linked-record");
+  if (work.record) {
+    const offset = work.body.motion_offset ?? 0;
+    linked.href = "/review?" + new URLSearchParams({id: work.record, back: returnTo,
+      t: String(offset + (Number.isFinite(start) ? start : 0)),
+      end: String(offset + (Number.isFinite(end) ? end : work.body.duration))});
+  }
 }
 
 function chooseBar(bar: Bar) {
@@ -136,7 +146,6 @@ function buildEditor(detail: Work) {
   const body = detail.body;
   const linked = element<HTMLAnchorElement>("linked-record");
   linked.hidden = !detail.record;
-  if (detail.record) linked.href = "/rhythms?id=" + detail.record;
   const running = body.sport === "running";
   element("work-legend").textContent = (body.sport ? sports[body.sport].name + "频率（" + sports[body.sport].unit + "） · " : "")
     + "伴奏 BPM" + (!running && body.beats.some(beat => beat.gyro_dps != null) ? " · 挥腕音色" : "");
@@ -222,6 +231,11 @@ function markerLabel(reason: string) {
 
 async function loadWork(id: string, revision?: string) {
   const index = ++requestIndex;
+  const previous = new URLSearchParams(location.search);
+  const restore = !work && previous.get("id") === id;
+  const sameRevision = work?.id === id && work.revision === revision;
+  const range = restore && previous.has("start") ? [Number(previous.get("start")), Number(previous.get("end"))]
+    : sameRevision ? [input("range-start").valueAsNumber, input("range-end").valueAsNumber] : undefined;
   const result = await request<Work>("/api/works/" + id + (revision ? "?revision=" + revision : ""));
   if (index !== requestIndex) return;
   renderIndex++;
@@ -234,8 +248,19 @@ async function loadWork(id: string, revision?: string) {
   chartTracksPlayer = false;
   playingRange = undefined;
   work = result;
-  history.replaceState(null, "", "/works?id=" + id + "&revision=" + result.revision);
   buildEditor(result);
+  if (range?.every(Number.isFinite) && range[1] > range[0]) {
+    const first = Math.max(0, Math.min(range[0], result.body.duration - .04));
+    input("range-start").value = String(first);
+    input("range-end").value = String(Math.min(result.body.duration, Math.max(first + .04, range[1])));
+    positionChart();
+  }
+  const params = new URLSearchParams({id, revision: result.revision, back: returnTo});
+  if (range) {
+    params.set("start", input("range-start").value);
+    params.set("end", input("range-end").value);
+  }
+  history.replaceState(null, "", "/works?" + params);
   drawList();
 }
 
@@ -418,21 +443,14 @@ window.addEventListener("studio-theme", positionChart);
 new ResizeObserver(positionChart).observe(canvas);
 
 async function initialize() {
+  await ready;
   const profiles = await request<{presets: Record<string, string>}>("/api/profiles");
   kitNames = profiles.presets;
   select("new-kit").replaceChildren(...Object.entries(kitNames).map(([key, label]) => new Option(label, key)));
   await loadCatalog();
   const params = new URLSearchParams(location.search);
   const id = params.get("id") ?? catalog.find(entry => !entry.archived)?.id;
-  if (id) {
-    await loadWork(id, params.get("revision") ?? undefined);
-    const s = Number(params.get("start")), e = Number(params.get("end"));
-    if (params.has("start") && Number.isFinite(s) && Number.isFinite(e) && e > s && work) {
-      input("range-start").value = String(Math.max(0, Math.min(s, work.body.duration - .04)));
-      input("range-end").value = String(Math.min(work.body.duration, Math.max(s + .04, e)));
-      positionChart();
-    }
-  }
+  if (id) await loadWork(id, params.get("revision") ?? undefined);
 }
 window.addEventListener("studio-session-ended", () => {
   renderIndex++;

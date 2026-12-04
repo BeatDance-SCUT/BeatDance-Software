@@ -287,20 +287,25 @@ class Records:
                              (capture,)).fetchone()
         return dict(row) if row else None
 
-    def detail(self, key):
+    def detail(self, key, *, take_alias=False):
         self.sync()
-        works = self.works.list()
         with self.journal.connect() as db:
-            row = self.row(db, key)
+            try:
+                row = self.row(db, key)
+            except LookupError:
+                if not take_alias:
+                    raise
+                match = db.execute("SELECT * FROM motion_records WHERE take_id=? AND deleted=0", (key,)).fetchone()
+                if not match:
+                    raise
+                row = dict(match)
             summary = self.summary(db, row) if row["sport"] and row["origin"] != "synthetic" else None
-            related = []
-            for work in works:
-                versions = db.execute("SELECT id,body FROM revisions WHERE work_id=? ORDER BY created DESC", (work["id"],))
-                for version in versions:
-                    body = json.loads(version["body"])
-                    if row["capture"] and body.get("capture") == row["capture"]:
-                        related.append({"id": work["id"], "title": work["title"], "revision": version["id"],
-                                        "offset": body.get("motion_offset", 0), "duration": body["duration"]})
+            related = [] if not row["capture"] else [dict(version) for version in db.execute("""
+                SELECT w.id, w.title, r.id AS revision, COALESCE(json_extract(r.body,'$.motion_offset'),0) AS offset,
+                    json_extract(r.body,'$.duration') AS duration
+                FROM revisions r JOIN works w ON w.id=r.work_id WHERE json_extract(r.body,'$.capture')=?
+                ORDER BY w.favorite DESC,w.updated DESC,r.created DESC
+                """, (row["capture"],))]
             snapshot = db.execute("SELECT snapshot FROM takes WHERE id=?", (row["take_id"],)).fetchone()
             guidance = json.loads(snapshot[0]).get("guidance_version") if snapshot else None
         return {**row, "metrics": summary, "works": related, "guidance": guidance,
@@ -333,8 +338,8 @@ class Records:
                 db.execute("UPDATE motion_records SET sport=? WHERE id=?", (sport, key))
             db.execute("DELETE FROM motion_summaries WHERE record_id=?", (key,))
 
-    def list(self, sport, start, end, tz=0, limit=None):
-        if sport not in {"all", "unclassified", *SPORTS}:
+    def list(self, sport, start, end, tz=0, limit=None, *, history=False):
+        if sport not in {"all", "unclassified", *SPORTS} and not (history and sport == "any"):
             raise ValueError("运动筛选无效。")
         low, high = date.fromisoformat(start), date.fromisoformat(end)
         if high < low or high == date.max or not -840 <= tz <= 840:
@@ -344,16 +349,18 @@ class Records:
             return datetime.combine(day, datetime.min.time(), zone).astimezone(timezone.utc).isoformat()
         self.sync()
         with self.journal.connect() as db:
-            rows = db.execute("""SELECT * FROM motion_records WHERE deleted=0 AND started>=? AND started<?
-                AND origin<>'synthetic' AND (?='all' AND sport IS NOT NULL OR ?='unclassified' AND sport IS NULL OR sport=?)
-                ORDER BY started DESC,id LIMIT ?""",
-                (bound(low), bound(high + timedelta(days=1)), sport, sport, sport, limit or -1)).fetchall()
+            rows = db.execute("""SELECT m.*, t.status AS take_status FROM motion_records AS m
+                LEFT JOIN takes AS t ON m.take_id=t.id WHERE m.deleted=0 AND m.started>=? AND m.started<?
+                AND m.origin<>'synthetic' AND (?='any' OR ?='all' AND m.sport IS NOT NULL
+                    OR ?='unclassified' AND m.sport IS NULL OR m.sport=?)
+                ORDER BY m.started DESC,m.id LIMIT ?""",
+                (bound(low), bound(high + timedelta(days=1)), sport, sport, sport, sport, limit or -1)).fetchall()
             result = []
             for row in rows:
                 summary = self.summary(db, row) if row["sport"] else {}
                 row = {**dict(row), "day": datetime.fromisoformat(row["started"]).astimezone(zone).date().isoformat(),
                        **{key: value for key, value in summary.items() if key not in {"intervals", "timeline", "runs"}}}
-                if sport == "all":
+                if sport == "all" and not history:
                     if not row["count"]:
                         continue
                     row = {key: row[key] for key in ("id", "day", "sport", "effective")}

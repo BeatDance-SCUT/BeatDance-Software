@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>运动记录 · BeatDance Studio</title>
+  <link rel="stylesheet" href="/studio.css">
+  <link rel="stylesheet" href="/session.css">
+  <link rel="stylesheet" href="/motion.css">
+  <link rel="stylesheet" href="/movement.css">
+  <script type="module" src="/dist/records.js"></script>
+</head>
+<body class="session-page">
+  <a class="skip-link" href="#main">跳到内容</a>
+  <header class="mast"><div class="wrap top">
+    <a class="brand" href="/" aria-label="BeatDance Studio"><b aria-hidden="true"><i></i><i></i><i></i><i></i></b>BeatDance <em>Studio</em></a>
+    <nav aria-label="主导航"><a href="/">开始运动</a><a href="/records" aria-current="page">运动记录</a><a href="/rhythms">节律画像</a></nav>
+    <div class="account-actions"><a class="settings-tool" href="/settings" aria-label="设置" title="设置">⚙</a><a class="account-tool" id="account-link" href="/account">登录</a><button id="logout" type="button" hidden>退出</button><button type="button" id="theme" aria-label="暗色主题" aria-pressed="false"><span class="theme-disc" aria-hidden="true"></span><span id="theme-label">亮色</span></button></div>
+  </div></header>
+  <main class="wrap movement-main" id="main">
+    <section class="heading movement-heading">
+      <div><span class="folio-mark mark-rhythm" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><h1>运动记录<span class="brand-dot">.</span></h1><p>按日期回到那一次跳绳或跑步。</p></div>
+      <a class="movement-link music-link" href="/works"><span class="mini-disc" aria-hidden="true"></span>我的音乐 ↗</a>
+    </section>
+    <section class="panel session-panel records-filter" aria-label="筛选记录">
+      <form id="records-filter">
+        <div class="records-toolbar">
+          <label>项目 <select id="records-sport"><option value="any">全部项目</option><option value="jump-rope">跳绳</option><option value="running">跑步</option><option value="unclassified">待分类</option></select></label>
+          <div class="segmented" role="group" aria-label="日期范围">
+            <button type="button" data-days="7" aria-pressed="false">近 7 天</button>
+            <button type="button" data-days="30" aria-pressed="true">近 30 天</button>
+            <button type="button" data-days="all" aria-pressed="false">全部日期</button>
+            <button type="button" data-days="custom" aria-pressed="false">自定义</button>
+          </div>
+        </div>
+        <div class="form-row" id="records-dates" hidden>
+          <label>从 <input id="records-from" type="date" required></label>
+          <label>到 <input id="records-to" type="date" required></label>
+          <button type="submit">筛选</button>
+        </div>
+      </form>
+      <details>
+        <summary>导入原始运动 CSV</summary>
+        <form class="form-row" id="record-import">
+          <label>项目 <select id="record-import-sport"><option value="jump-rope">跳绳</option><option value="running">跑步</option></select></label>
+          <label>采集时间 <input id="record-import-time" type="datetime-local"></label>
+          <label>六轴 CSV <input id="record-import-file" type="file" accept=".csv,text/csv" required></label>
+          <label class="check-row"><input id="record-import-example" type="checkbox">合成或演示数据</label>
+          <button type="submit">导入</button>
+        </form>
+      </details>
+    </section>
+    <p class="session-message" id="records-status" role="status"></p>
+    <div id="record-groups"></div>
+    <section class="panel session-panel records-empty" id="records-empty" hidden>
+      <div class="empty-print" aria-hidden="true"><i></i><i></i><i></i><b></b></div>
+      <div><h2>这段时间没有运动记录</h2><p>换个日期范围，或开始一次运动。</p></div>
+      <a href="/" class="action-link">开始运动</a>
+    </section>
+  </main>
+</body>
+</html>

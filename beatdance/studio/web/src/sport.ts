@@ -1,7 +1,7 @@
 export type Sport = "jump-rope" | "running";
 export const sports = {
-  "jump-rope": {name: "跳绳", unit: "跳/分", count: "跳数", icon: "↻"},
-  running: {name: "跑步", unit: "步/分", count: "步数", icon: "››"},
+  "jump-rope": {name: "跳绳", unit: "跳/分", count: "跳数", countUnit: "次", icon: "↻"},
+  running: {name: "跑步", unit: "步/分", count: "步数", countUnit: "步", icon: "››"},
 };
 export const sportName = (sport: Sport | null | undefined) => sport ? sports[sport].name : "运动待分类";
 export const runningStyles: Record<string, string> = {

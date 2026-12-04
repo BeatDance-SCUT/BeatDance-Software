@@ -249,25 +249,7 @@ function trendChart() {
     field === "variation" ? "间隔波动率（%）" : sports[sport].unit);
 }
 
-function recordTable(sport: Filter) {
-  const isSport = sport === "jump-rope" || sport === "running";
-  const selectRow = (row: Row) => {
-    const today = button(row.day, () => void navigateRecord(row.id).catch(report));
-    today.dataset.record = row.id;
-    today.setAttribute("aria-label", "查看 " + new Date(row.started).toLocaleString() + " 的记录");
-    return today;
-  };
-  const columns = sport === "all" ? ["日期", "运动", "有效时长（秒）"]
-    : sport === "unclassified" ? ["日期", "待分类记录"]
-    : ["日期", "有效时长（秒）", sports[sport].count, sports[sport].unit, "间隔波动率（%）", "有效间隔", "覆盖率"];
-  table("record-table", columns, rows.map(row => {
-    if (sport === "all") return [row.day, sportName(row.sport), shown(row.effective)];
-    if (!isSport) return [row.day, selectRow(row)];
-    return [selectRow(row), shown(row.effective), String(row.count), shown(row.frequency), shown(row.variation),
-      String(row.interval_count), shown(row.coverage * 100, 0) + "%"];
-  }));
-}
-async function refresh(keepId?: string) {
+async function refresh(keepId?: string, against?: string, at?: number, until?: number) {
   const serial = ++queryNumber;
   ++selectionNumber; ++compareNumber;
   detail = other = baseline = undefined;
@@ -283,7 +265,6 @@ async function refresh(keepId?: string) {
   element<HTMLButtonElement>("rhythm-export").disabled = true;
   element("trend-panel").hidden = true;
   element("rhythm-summary").replaceChildren();
-  element("record-table").replaceChildren();
   filters.setAttribute("aria-busy", "true");
   report("正在读取运动记录。");
   const results = await request<Row[]>("/api/rhythms" + applied).finally(() => {
@@ -296,7 +277,6 @@ async function refresh(keepId?: string) {
   element<HTMLButtonElement>("rhythm-export").disabled = false;
   const isSport = sport === "jump-rope" || sport === "running";
   element("trend-panel").hidden = !isSport || !rows.length;
-  element("records-panel").hidden = !rows.length;
   element("portrait-empty").hidden = !!rows.length;
   document.querySelector<HTMLButtonElement>("#widen-range")!.hidden = range.value === "30";
   element("rhythm-date-caption").textContent = (params.get("from") ?? "") + "  →  " + (params.get("to") ?? "");
@@ -304,10 +284,12 @@ async function refresh(keepId?: string) {
   begin.href = isSport ? "/live?sport=" + sport : "/live";
   begin.textContent = isSport ? "开始" + sports[sport].name : "开始运动";
   if (isSport) localStorage.setItem(scopedKey("sport"), sport);
-  summary(sport); recordTable(sport); trendChart();
+  element<HTMLAnchorElement>("portrait-records").href = "/records?" + new URLSearchParams({sport: isSport ? sport : "any", range: "custom", from: from.value, to: to.value});
+  summary(sport); trendChart();
   status.classList.toggle("portrait-announcement", !rows.length);
   status.textContent = rows.length ? "" : "这个日期范围内没有符合条件的记录。";
-  if (keepId && rows.some(row => row.id === keepId)) await openRecord(keepId);
+  if (keepId) await navigateRecord(keepId, against, at, until);
+  else history.replaceState(null, "", "/rhythms" + applied);
 }
 
 function histogram(data: Metrics) {
@@ -337,17 +319,21 @@ function histogram(data: Metrics) {
     row.append(title, bar, number); target.append(row);
   });
 }
+function reviewLink(record: Detail, interval?: [number, number], text?: string) {
+  const link = document.createElement("a");
+  const query = new URLSearchParams({id: record.id, back: location.pathname + location.search});
+  if (interval) {
+    query.set("t", interval[0].toFixed(3));
+    query.set("end", interval[1].toFixed(3));
+  }
+  link.href = "/review?" + query;
+  link.className = "movement-link";
+  link.textContent = text ?? (interval ? "复盘这一段 ↗" : "打开这次运动 ↗");
+  return link;
+}
 function related(detail: Detail, interval?: [number, number], target = "motion-works") {
   if (target === "motion-works") {
-    const guidance = element("motion-guidance");
-    if (detail.guidance && detail.take_id) {
-      const link = document.createElement("a");
-      const query = new URLSearchParams({id: detail.take_id});
-      if (interval) query.set("t", interval[0].toFixed(3));
-      link.href = "/review?" + query;
-      link.textContent = interval ? "复盘此片段的主拍与引导 ↗" : "打开个人节律复盘 ↗";
-      guidance.replaceChildren(link);
-    } else guidance.textContent = detail.sport === "jump-rope" ? "本次未记录引导数据。" : "";
+    element("motion-guidance").replaceChildren(reviewLink(detail, interval));
   }
   const root = element(target);
   const links = detail.works.flatMap(work => {
@@ -366,6 +352,10 @@ function related(detail: Detail, interval?: [number, number], target = "motion-w
 function showSegment(segment: Segment) {
   if (!detail) return;
   selected = [segment[0], segment[1]];
+  const state = new URLSearchParams(location.search);
+  state.set("t", segment[0].toFixed(3));
+  state.set("end", segment[1].toFixed(3));
+  history.replaceState(null, "", "/rhythms?" + state);
   element("motion-timeline").querySelectorAll("button").forEach(node => {
     node.setAttribute("aria-pressed", String(node.dataset.start === String(segment[0])
       && node.dataset.end === String(segment[1])));
@@ -415,7 +405,7 @@ function openDetail(record: Detail) {
   related(record);
 }
 
-async function openRecord(id: string, against?: string) {
+async function openRecord(id: string, against?: string, at?: number, until?: number) {
   const serial = ++selectionNumber;
   ++compareNumber;
   detail = other = baseline = undefined;
@@ -423,12 +413,15 @@ async function openRecord(id: string, against?: string) {
   element("comparison-flag").hidden = true;
   const record = await request<Detail>("/api/rhythms/" + id);
   if (serial !== selectionNumber) return;
-  for (const row of element("record-table").querySelectorAll("tr")) {
-    row.dataset.selected = String(row.querySelector("button")?.dataset.record === id);
-  }
+  const state = new URLSearchParams(applied);
+  state.set("id", record.id);
+  if (against) state.set("compare", against);
+  if (at != null && Number.isFinite(at)) state.set("t", String(at));
+  if (until != null && Number.isFinite(until)) state.set("end", String(until));
+  history.replaceState(null, "", "/rhythms?" + state);
   openDetail(record);
   if (!record.sport || !record.metrics) return;
-  const history = rows.filter(row => row.id !== id && row.sport === record.sport);
+  const candidates = rows.filter(row => row.id !== id && row.sport === record.sport);
   element("compare-panel").hidden = false;
   element("compare-panel").dataset.entering = "true";
   const result = await request<Baseline>("/api/rhythms/" + id + "/baseline");
@@ -437,12 +430,21 @@ async function openRecord(id: string, against?: string) {
   const previous = result.previous;
   compare.replaceChildren(new Option("单次曲线", ""), new Option("近期个人基准", "baseline"),
     ...(previous ? [new Option("上一次 · " + previous.day, previous.id)] : []),
-    ...history.filter(row => row.id !== previous?.id).map(row => new Option("自选 · " + row.day, row.id)));
+    ...candidates.filter(row => row.id !== previous?.id).map(row => new Option("自选 · " + row.day, row.id)));
+  if (against && against !== "baseline" && ![...compare.options].some(option => option.value === against)) {
+    compare.add(new Option("书签中的参照", against));
+  }
   compare.value = against ?? "";
+  if (at != null) {
+    const part = record.metrics.timeline.find(([start, end]) => start <= at && at <= end);
+    if (until != null && Number.isFinite(at) && Number.isFinite(until) && until > at) {
+      showSegment([Math.max(0, at), Math.min(record.metrics.duration, until), part?.[2] ?? "uncertain"]);
+    } else if (part) showSegment(part);
+  }
   await updateComparison();
 }
-async function navigateRecord(id: string, against?: string) {
-  await openRecord(id, against);
+async function navigateRecord(id: string, against?: string, at?: number, until?: number) {
+  await openRecord(id, against, at, until);
   if (detail?.id !== id) return;
   const target = element(against ? "compare-panel" : "record-detail");
   if (!target.hidden) {
@@ -457,6 +459,10 @@ async function updateComparison() {
   const record = compareId && compareId !== "baseline" ? await request<Detail>("/api/rhythms/" + compareId) : undefined;
   if (serial !== compareNumber || current !== detail) return;
   other = record?.sport === current?.sport ? record : undefined;
+  const state = new URLSearchParams(location.search);
+  if (compareId) state.set("compare", compareId);
+  else state.delete("compare");
+  history.replaceState(null, "", "/rhythms?" + state);
   compareChart();
 }
 function compareChart() {
@@ -522,9 +528,12 @@ function compareChart() {
   legend.replaceChildren(button("当前 · " + new Date(detail.started).toLocaleDateString(), () => {
     element("record-detail").scrollIntoView();
   }));
+  const sources = element("comparison-link");
+  sources.replaceChildren(reviewLink(detail, selected, "打开本次运动 ↗"));
   if (other && match) {
     const id = other.id, mainId = detail.id;
     legend.append(button("参照 · " + new Date(other.started).toLocaleDateString(), () => void openRecord(id, mainId).catch(report)));
+    sources.append(reviewLink(other, undefined, "打开参照运动与音乐 ↗"));
   }
   table("comparison-table", ["指标", "当前", match ? "参照" : "个人基准", "差值"],
     [["典型频率", shown(main.frequency), shown(match?.frequency ?? band?.median), signed(delta(main.frequency, match?.frequency ?? band?.median ?? null))],
@@ -688,33 +697,15 @@ element<HTMLFormElement>("classify-record").onsubmit = async event => {
     await request("/api/rhythms/classify", {id, sport}); filter.value = sport; await refresh(id);
   } catch (error) {report(error);}
 };
-element<HTMLFormElement>("rhythm-import").onsubmit = async event => {
-  event.preventDefault();
-  const file = input("raw-csv").files?.[0], stamp = input("import-time").value;
-  if (!file) return;
-  try {
-    if (file.size > 12_000_000) throw new Error("CSV 超过 12 MB。");
-    const csv = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result).split(",")[1]);
-      reader.onerror = reject; reader.readAsDataURL(file);
-    });
-    const sport = select("import-sport").value;
-    const synthetic = input("import-synthetic").checked;
-    const result = await request<{id: string}>("/api/rhythms/import", {csv, sport, synthetic,
-      started: stamp ? new Date(stamp).toISOString() : null});
-    input("raw-csv").value = "";
-    filter.value = sport;
-    await refresh(result.id);
-    if (synthetic) report("已导入，可到素材编曲试听。");
-    else if (!detail) await openRecord(result.id);
-  } catch (error) {report(error);}
-};
-
 await ready;
 datePreset();
 filter.value = localStorage.getItem(scopedKey("sport")) === "running" ? "running" : "jump-rope";
-const id = new URLSearchParams(location.search).get("id");
+const initialQuery = new URLSearchParams(location.search);
+const id = initialQuery.get("id");
+const initialSport = initialQuery.get("sport");
+if (initialSport === "running" || initialSport === "jump-rope") filter.value = initialSport;
+const savedFrom = initialQuery.get("from"), savedTo = initialQuery.get("to");
+if (savedFrom && savedTo) {from.value = savedFrom; to.value = savedTo; range.value = "custom";}
 try {
   const initial = id ? await request<Detail>("/api/rhythms/" + id) : undefined;
   if (initial) {
@@ -724,5 +715,7 @@ try {
     if (day > to.value) to.value = day;
     range.value = "custom";
   }
-  await refresh(id ?? undefined);
+  await refresh(id ?? undefined, initialQuery.get("compare") ?? undefined,
+    initialQuery.has("t") ? Number(initialQuery.get("t")) : undefined,
+    initialQuery.has("end") ? Number(initialQuery.get("end")) : undefined);
 } catch (error) {report(error);}

@@ -137,6 +137,7 @@ class Take:
         self.pending.append(event)
         if kind == "state":
             self.state = data["state"]
+            self.reason = data["reason"]
 
     def flush(self, now):
         if self.pending:
@@ -667,6 +668,7 @@ class LiveStudio:
             "sources": list(self.sources.values()), "owner": self.owner, "error": self.error,
             "id": take.id if take else None, "last_id": self.last_id,
             "state": take.state if take else "waiting", "paused": bool(take and take.pause),
+            "reason": take.reason if take else None,
             "packets": take.packet_count if take else 0,
             "jitter_ms": round(take.fit.jitter * 1000, 2) if take else None,
             "started_mono": take.started if take else None, "server_mono": now,

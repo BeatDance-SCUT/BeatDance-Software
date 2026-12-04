@@ -95,8 +95,16 @@ def take_review(take):
     episodes = []
     for segment in grouped_actions.keys() | grouped_beats.keys():
         times = sorted(grouped_actions.get(segment, []))
-        matches.extend(pair_times(times, grouped_beats.get(segment, [])))
-        episodes.extend(recoveries(times))
+        paired = pair_times(times, grouped_beats.get(segment, []))
+        matches.extend(paired)
+        offsets = {pair["predicted_time"]: pair["offset_seconds"] for pair in paired if pair["kind"] == "matched"}
+        for episode in recoveries(times):
+            end = episode["end_s"]
+            returned = [time for time in times if episode["start_s"] < time <= end][-RECOVERY_ACTIONS:] if end is not None else []
+            # Every return must satisfy the pre-deviation grid as well as the played-beat match.
+            episode["verified"] = (episode["anchor_s"] in offsets and len(returned) == RECOVERY_ACTIONS
+                                   and all(abs(offsets.get(time, float("inf"))) <= RECOVERY_S for time in returned))
+            episodes.append(episode)
     return {"version": take["snapshot"]["guidance_version"], "actions": actions, "beats": sorted(beats, key=lambda b: b["time_s"]),
             "markers": markers, "matches": sorted(matches, key=lambda m: m["time"]),
             "recoveries": sorted(episodes, key=lambda m: m["start_s"]), "playback": playback}

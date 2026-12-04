@@ -2,8 +2,9 @@ import {sports, sportName, runningStyles, type Sport} from "./sport.js";
 import {jumpPrint} from "./cover.js";
 import {LiveAudio, renderWav, type Beat} from "./audio.js";
 import {Instrument, type InstrumentStatus} from "./instrument.js";
-import {guideLabel} from "./guidance.js";
-import {download, element, openSession, preferences, ready, request, scopedKey, sessionChanged, timeLabel} from "./local.js";
+import {motionState} from "./motion-state.js";
+import {type MotionRow} from "./motion-data.js";
+import {account, element, openSession, preferences, ready, request, scopedKey, sessionChanged, timeLabel} from "./local.js";
 
 interface Source {ip: string; gyro_dps: number}
 interface Status extends InstrumentStatus {
@@ -16,6 +17,7 @@ interface Status extends InstrumentStatus {
   id: string | null;
   last_id: string | null;
   state: string;
+  reason?: string;
   paused: boolean;
   muted?: boolean;
   guidance?: {reason: string; output_period_s?: number; initial?: object; evidence?: number} | null;
@@ -51,15 +53,7 @@ interface Receipt {
   cancelled?: boolean;
   reason?: string;
 }
-interface Take {
-  snapshot: string | {profile: string; sport?: Sport; guidance_version?: string};
-  id: string;
-  started: string;
-  status: string;
-  duration: number;
-  events: LiveEvent[];
-  receipts: Receipt[];
-}
+interface Readiness {paired: boolean; busy: boolean; resume: string | null; sport: Sport | null}
 
 const client = crypto.randomUUID();
 const control = element<HTMLButtonElement>("take-control");
@@ -74,7 +68,13 @@ const mute = element<HTMLButtonElement>("mute-take");
 const resync = element<HTMLButtonElement>("resync-take");
 const sources = element<HTMLSelectElement>("sources");
 const message = element("live-message");
-const preview = element<HTMLAudioElement>("take-preview");
+const home = element("home-view");
+const live = element("live-view");
+const preparation = element("preparation");
+const active = element("active-motion");
+const resume = element<HTMLButtonElement>("enable-resume");
+const sample = element<HTMLAudioElement>("home-audio");
+const sampleButton = element<HTMLButtonElement>("home-audition");
 const showJump = jumpPrint(element<HTMLCanvasElement>("jump-print"));
 const runCanvas = element<HTMLCanvasElement>("run-print");
 const showRun = jumpPrint(runCanvas, true);
@@ -93,11 +93,19 @@ let takeId = "";
 let activeAudioId = "";
 let desiredControl = false;
 let leaving = false;
-let flushing = false;
+let flushing: Promise<void> | undefined;
 let startKey: string | undefined;
-let shownLast: string | null = null;
-let previewUrl: string | undefined;
 let transportPending = false;
+let setupPending = false;
+let needsAudio = false;
+let checking = false;
+let homeReady: Readiness | undefined;
+let sampleUrl: string | undefined;
+let searchSince: number | undefined;
+let lastSearching = false;
+let sampleKey = -1;
+let sampleBeats: Beat[] = [];
+let profileLoad: Promise<unknown> | undefined;
 const pending = new Map<string, Receipt[]>();
 const sportField = element<HTMLSelectElement>("live-sport");
 const modeField = element<HTMLSelectElement>("rope-mode");
@@ -114,23 +122,24 @@ styleField.replaceChildren(...Object.entries(runningStyles).map(([key, title]) =
 function sportDisplay(sport = selectedSport()) {
   const running = sport === "running";
   if (primer.dataset.sport !== sport) {
-    primer.dataset.sport = stage.dataset.sport = sport;
+    primer.dataset.sport = sport;
     element("primer-wear").textContent = running ? "戴在右腕" : "戴好腕带";
     element("primer-impact").textContent = running ? "确认落脚" : "确认跳跃";
   }
+  stage.dataset.sport = sport;
   element("live-unit").textContent = sports[sport].unit;
+  element("live-sport-name").textContent = sports[sport].name;
+  element("live-count-unit").textContent = sports[sport].countUnit;
   element("tone-display").hidden = element("rope-instrument").hidden = running;
   element("running-style-label").hidden = !running;
   element("rope-mode-label").hidden = running;
-  runTrial.hidden = !running;
+  runTrial.hidden = !running || !status?.controller || !devicePaired(status);
   element("jump-print").hidden = running;
   runCanvas.hidden = !running;
   sportWear.textContent = running
-    ? "右腕佩戴，传感器方向与采集说明一致。认领后可先试跑确认步点。"
-    : modeField.value === "personal-guide" ? "戴好腕带，按舒服的速度自然跳。听到主拍后，试着让下一次落地贴近鼓点。"
-      : "确认腕带佩戴方向。轻重挥校准适用于跳绳。";
-  start.textContent = "开始" + sports[sport].name;
-  if (!status?.id && !status?.trial) element("live-count").textContent = "";
+    ? "把腕带戴在右腕，保持自然摆臂。音乐会跟随你的步点。"
+    : "戴好腕带，按舒服的速度自然起跳。听到主拍后，试着让下一次落地贴近鼓点。";
+  start.textContent = needsAudio ? "启用声音并开始" : "开始" + sports[sport].name;
 }
 
 cueButton.onclick = () => {
@@ -177,10 +186,10 @@ function record(id: string, receipt: Receipt) {
   pending.set(id, rows);
 }
 
-async function flushReceipts() {
-  if (flushing) return;
-  flushing = true;
-  try {
+function flushReceipts() {
+  if (flushing) return flushing;
+  if (!pending.size) return Promise.resolve();
+  flushing = (async () => {
     for (const [id, rows] of [...pending]) {
       pending.delete(id);
       try {
@@ -189,9 +198,8 @@ async function flushReceipts() {
         pending.set(id, [...rows, ...(pending.get(id) ?? [])]);
       }
     }
-  } finally {
-    flushing = false;
-  }
+  })().finally(() => {flushing = undefined;});
+  return flushing;
 }
 
 function stopAudio(at: number) {
@@ -214,7 +222,6 @@ function acceptEvent(event: LiveEvent, backlog: boolean) {
   if (!event.beat || event.kind !== "beat" || event.target_mono === undefined) return;
   const beat = event.beat;
   if (!backlog && event.performance_id === status?.id) {
-    element("live-tempo").parentElement!.dataset.idle = "false";
     if (status.sport === "running") showRun(beat.beat, beat.step_spm ?? beat.drum_bpm);
     else showJump(beat.beat, beat.drum_bpm, beat.brightness);
     element<HTMLMeterElement>("live-tone").value = beat.brightness;
@@ -232,110 +239,191 @@ function acceptEvent(event: LiveEvent, backlog: boolean) {
     browser_target_s: browserTarget, server_to_browser_offset_s: offset});
 }
 
+function devicePaired(current = status) {
+  return Boolean(current?.owner && current.sources.some(source => source.ip === current.owner));
+}
+
+function route(focus = false) {
+  const onLive = location.pathname === "/live" || Boolean(status?.id);
+  home.hidden = onLive;
+  live.hidden = !onLive;
+  document.body.dataset.surface = onLive ? "live" : "home";
+  sample.pause();
+  if (onLive) {
+    const params = new URLSearchParams(location.search);
+    const sport = status?.sport ?? homeReady?.sport ?? params.get("sport") ?? localStorage.getItem(scopedKey("sport"));
+    sportField.value = sport === "running" ? "running" : "jump-rope";
+    if (params.has("device")) element<HTMLDetailsElement>("connection-detail").open = true;
+    sportDisplay();
+    if (focus) element("live-title").focus({preventScroll: true});
+    profileLoad ??= instrument.load().catch(notify);
+    void connect().catch(notify);
+    void checkReadiness();
+  } else {
+    desiredControl = false;
+    if (focus) element("home-title").focus({preventScroll: true});
+    if (status?.controller) void send("release").then(update).catch(notify);
+    ws?.close();
+    ws = undefined;
+    void loadHome();
+  }
+  if (!onLive && location.hash === "#sample-strip") {
+    requestAnimationFrame(() => {
+      element("sample-strip").scrollIntoView({block: "center"});
+      sampleButton.focus({preventScroll: true});
+    });
+  } else window.scrollTo(0, 0);
+}
+
+async function checkReadiness() {
+  if (!account || checking || status?.controller || leaving) return homeReady;
+  checking = true;
+  try {
+    homeReady = await request<Readiness>("/api/live/readiness");
+    element("home-resume").hidden = !homeReady.resume;
+    const link = element<HTMLAnchorElement>("home-resume");
+    if (homeReady.sport) link.href = "/live?sport=" + homeReady.sport;
+    if (status && !status.controller && !live.hidden) update(status);
+    return homeReady;
+  } catch (error) {if (!live.hidden) notify(error);}
+  finally {checking = false;}
+}
+
+async function loadHome() {
+  if (!account || leaving) return;
+  await checkReadiness();
+  try {
+    const [record] = await request<MotionRow[]>(
+      "/api/records?from=1970-01-01&limit=1&tz=" + -new Date().getTimezoneOffset());
+    element("home-recent").hidden = !record;
+    if (!record) return;
+    element("recent-detail").textContent = [sportName(record.sport), new Date(record.started).toLocaleDateString(),
+      record.sport && record.count != null ? record.count + " " + sports[record.sport].countUnit : "",
+      record.effective != null ? timeLabel(record.effective) + " 有效" : "",
+      record.take_status === "recoverable" ? "待恢复" : ""].filter(Boolean).join(" · ");
+    element<HTMLAnchorElement>("recent-link").href = "/review?id=" + record.id;
+  } catch (error) {element("home-status").textContent = String(error);}
+}
+
 function update(next: Status) {
+  if (status && next.server_mono < status.server_mono) return;
   if (status?.controller && (!next.controller || next.id !== status.id)) {
     stopAudio(next.server_mono - (status.started_mono ?? next.server_mono));
   }
   status = next;
+  const pendingTake = !next.controller && homeReady?.resume && !live.hidden ? homeReady.resume : null;
+  const online = Boolean(ws && ws.readyState === WebSocket.OPEN);
+  const inMotion = Boolean(next.id || pendingTake);
+  const canResume = pendingTake && !next.controller_busy && !homeReady?.busy;
+  document.body.dataset.recording = String(Boolean(next.id && next.controller));
+  preparation.hidden = inMotion;
+  active.hidden = !inMotion;
+  element("back-home").hidden = inMotion;
   stage.dataset.state = next.state;
-  document.body.dataset.recording = String(Boolean(next.id));
-  sportField.disabled = styleField.disabled = modeField.disabled = Boolean(next.id || next.calibrating || next.trial);
+  sportField.disabled = styleField.disabled = modeField.disabled = Boolean(inMotion || next.calibrating || next.trial);
   if (next.sport) sportField.value = next.sport;
+  else if (pendingTake && homeReady?.sport) sportField.value = homeReady.sport;
   if (next.id && next.sport === "jump-rope") modeField.value = next.guidance ? "personal-guide" : "motion";
   sportDisplay();
-  project.disabled = !next.controller || !next.id;
-  if (project.disabled) stopProject.hidden = true;
-  if (next.id && next.sport) {
-    element("live-count").textContent = sports[next.sport].count + " " + next.count
-      + (next.sport === "running" && next.arm_count ? " · 摆臂 " + next.arm_count + " 次"
-        + (next.swing_rate == null ? "" : " · " + Math.round(next.swing_rate) + " 次/分") : "");
-  }
-  instrument.update(next);
-  const wood = element<HTMLSelectElement>("preset-select").querySelector<HTMLOptionElement>('[value="half-time-v1"]');
-  if (wood) wood.textContent = modeField.value === "personal-guide" ? "木鼓 · 逐跳主拍" : "半速木鼓";
-  const online = Boolean(ws && ws.readyState === WebSocket.OPEN);
-  element("live-connection").textContent = online ? "本机已连接" : "正在重连";
-  element("live-state").textContent = states[next.state] ?? next.state;
-  element("control-status").textContent = next.controller ? "本页可演奏和发声。"
-    : next.controller_busy ? "设备使用中。" : "取得控制后可以试音、认领和录制。";
-  control.disabled = !online || next.controller_busy;
-  listen.disabled = !next.controller || !!next.id;
-  claim.disabled = !next.controller || !!next.id || !next.sources.length;
-  audition.disabled = !next.controller || !!next.id;
-  start.disabled = !next.controller || !!next.id || !!next.calibrating || !next.sources.some(source => source.ip === next.owner);
-  runTrial.disabled = start.disabled;
+  const sport = next.sport ?? selectedSport();
+  const title = element("live-title");
+  const titleText = inMotion ? sports[sport].name + "中" : "准备" + sports[sport].name;
+  if (title.firstChild?.textContent !== titleText) title.firstChild!.textContent = titleText;
+  const paired = devicePaired(next) || !next.controller && homeReady?.paired === true;
+  const claimable = next.controller && !!next.listen && !paired && next.sources.length > 0;
+  const busy = !next.controller && next.controller_busy;
+  const canStart = online && !busy && paired && !inMotion && !next.calibrating && !next.trial;
+  control.hidden = paired || next.controller && Boolean(next.listen);
+  control.disabled = !online || busy || setupPending;
+  listen.disabled = !online || busy || !!next.id || setupPending;
+  claim.hidden = !claimable;
+  claim.disabled = setupPending;
+  audition.hidden = !paired;
+  audition.disabled = busy || setupPending;
+  start.hidden = !canStart;
+  start.disabled = setupPending;
+  runTrial.disabled = !paired || setupPending || !!next.calibrating;
   runTrial.textContent = next.trial ? "结束试跑" : "开始试跑";
-  if (next.trial) {
-    element("live-count").textContent = "试跑 · " + next.trial.count + " 步"
-      + (next.trial.cadence == null ? "" : " · " + Math.round(next.trial.cadence) + " 步/分");
-  }
-  pause.disabled = end.disabled = mark.disabled = !next.controller || !next.id;
-  mute.disabled = pause.disabled;
-  mute.textContent = next.muted ? "取消静音" : "静音";
-  mute.setAttribute("aria-pressed", String(Boolean(next.muted)));
-  resync.hidden = !next.guidance;
-  resync.disabled = pause.disabled || next.paused;
-  pause.textContent = next.paused ? "继续" : "暂停";
-  const step = !next.controller ? 0 : !next.listen ? 1
-    : !next.sources.some(source => source.ip === next.owner) ? 2 : 3;
+  element("preparation").dataset.step = paired ? "ready" : claimable ? "claim" : "connect";
+  const info = busy ? "设备使用中 · 当前控制页可继续运动。" : !online ? "正在连接本机。"
+    : paired ? needsAudio ? "腕带已就绪。点开始并允许浏览器播放声音。"
+      : preferences().mute ? "腕带已就绪。已在设置中静音，动作仍会记录。" : "腕带已就绪。可直接开始，也可以先试音。"
+      : claimable ? "收到动作信号。选择并认领你的腕带。"
+        : next.listen ? "动一动手腕，等腕带出现在这里。" : "打开腕带，连接后轻轻挥腕。";
+  const controlStatus = element("control-status");
+  if (controlStatus.textContent !== info) controlStatus.textContent = info;
+  const step = paired ? 2 : next.listen ? 1 : 0;
   steps.forEach((node, i) => {
     node.classList.toggle("done", i < step);
     if (i === step) node.setAttribute("aria-current", "step");
     else node.removeAttribute("aria-current");
   });
+  element("device-choice").hidden = !claimable && !paired;
   const current = sources.value;
   const ids = next.sources.map(source => source.ip);
-  const optionIds = [...sources.options].map(option => option.value);
-  if (ids.join() !== optionIds.join()) {
+  if (ids.join() !== [...sources.options].map(option => option.value).join()) {
     sources.replaceChildren(...ids.map(ip => new Option(ip, ip)));
     if (ids.includes(current)) sources.value = current;
     else if (next.owner && ids.includes(next.owner)) sources.value = next.owner;
   }
+  sources.disabled = paired;
   const selected = next.sources.find(source => source.ip === sources.value);
-  element("device-motion").textContent = selected
-    ? (next.owner === selected.ip ? "已认领 · " : "") + Math.round(selected.gyro_dps) + " °/s"
-    : next.listen ? "监听 " + next.listen.join(":") + " · 等待样本" : "尚未监听 UDP。";
-  element("take-detail").textContent = next.id
-    ? timeLabel(next.server_mono - (next.started_mono ?? next.server_mono)) + " · " + next.packets
-      + " 个样本 · 接收抖动 " + next.jitter_ms + " ms"
-    : next.owner ? "已认领 " + next.owner : "等待设备认领。";
-  const guide = next.guidance;
-  element("guide-meter").hidden = !guide;
-  stage.dataset.guide = guide?.output_period_s ? "active" : guide ? "listening" : "";
-  if (guide) {
-    const label = guideLabel(guide.reason) + (next.muted || preferences().mute ? " · 静音" : "");
-    if (element("guide-state").textContent !== label) element("guide-state").textContent = label;
-    element("guide-output").textContent = guide.output_period_s ? Math.round(60 / guide.output_period_s).toString() : "—";
+  element("device-motion").textContent = selected ? (next.owner === selected.ip ? "已认领 · " : "")
+    + Math.round(selected.gyro_dps) + " °/s" : paired ? "已保留认领的腕带" : "等待腕带样本";
+  if (next.trial) element("device-motion").textContent = `试跑 · ${next.trial.count} 步` +
+    (next.trial.cadence != null ? ` · ${Math.round(next.trial.cadence)} 步/分` : "");
+  resume.hidden = !pendingTake;
+  resume.disabled = !canResume || setupPending;
+  const commands = !next.controller || !next.id || !online || transportPending;
+  pause.disabled = end.disabled = mark.disabled = mute.disabled = commands;
+  project.disabled = commands;
+  if (project.disabled) stopProject.hidden = true;
+  pause.textContent = next.paused ? "继续" : "暂停";
+  mute.textContent = next.muted ? "取消静音" : "静音";
+  mute.setAttribute("aria-pressed", String(Boolean(next.muted)));
+  resync.hidden = !next.guidance;
+  resync.disabled = commands || next.paused;
+  if (inMotion) {
+    const elapsed = next.started_mono == null ? 0 : Math.max(0, next.server_mono - next.started_mono);
+    const guide = next.guidance;
+    const reliable = guide ? guide.output_period_s != null : next.state === "locked";
+    const phase = guide && reliable ? "locked" : next.state;
+    const reason = guide?.reason ?? next.reason;
+    const searching = Boolean(next.id && !reliable && !next.paused && phase !== "lost" && reason !== "signal_gap");
+    if (searching !== lastSearching || searchSince === undefined) searchSince = next.server_mono;
+    lastSearching = searching;
+    const label = pendingTake && !canResume ? "设备使用中 · 等待当前控制页" : motionState({state: phase, sport, reason, muted: next.muted || preferences().mute},
+      {remote: online, enabled: !pendingTake, waiting: Boolean(searching && next.packets > 10 && next.server_mono - searchSince > 10)});
+    const announcement = element("motion-status");
+    if (announcement.textContent !== label) announcement.textContent = label;
+    stage.dataset.state = phase;
+    stage.dataset.guide = reliable ? "active" : "listening";
+    element("live-count").textContent = pendingTake ? "—" : String(next.count);
+    element("live-elapsed").textContent = timeLabel(elapsed);
+    element("live-tempo").textContent = online && reliable && next.cadence != null ? String(Math.round(next.cadence)) : "—";
+    element("live-connection").textContent = online ? "本机已连接" : "正在重连本机";
+    element("live-state").textContent = states[phase] ?? phase;
+    element("take-detail").textContent = next.packets + " 个样本" + (next.jitter_ms == null ? "" : " · 抖动 " + next.jitter_ms + " ms");
+    element("guide-meter").hidden = !guide;
+    element("guide-output").textContent = guide?.output_period_s ? String(Math.round(60 / guide.output_period_s)) : "—";
     const progress = element<HTMLProgressElement>("guide-progress");
-    progress.hidden = Boolean(guide.initial) || next.paused;
-    progress.value = guide.evidence ?? 0;
+    progress.hidden = !guide || Boolean(guide.initial) || next.paused;
+    progress.value = guide?.evidence ?? 0;
+    if (!reliable) {
+      showJump(); showRun();
+      lights.forEach(light => light.classList.remove("active"));
+    }
   }
-  if (online && (guide ? next.cadence != null || guide.output_period_s : next.state === "locked")) {
-    element("live-tempo").parentElement!.dataset.idle = "false";
-    element("live-tempo").textContent = next.cadence == null ? "—" : Math.round(next.cadence).toString();
-  } else if (next.trial?.cadence && next.trial.count > 0) {
-    const tempo = element("live-tempo");
-    tempo.parentElement!.dataset.idle = "false";
-    tempo.textContent = Math.round(next.trial.cadence).toString();
-    showRun(next.trial.count % 4 + 1, next.trial.cadence);
-  } else {
-    element("live-tempo").parentElement!.dataset.idle = "true";
-    showJump();
-    showRun();
-    element<HTMLMeterElement>("live-tone").value = 0;
-    element("live-tempo").textContent = "—";
-    lights.forEach(light => light.classList.remove("active"));
-  }
-  if (next.last_id && next.last_id !== shownLast) {
-    shownLast = next.last_id;
-    void loadTakes().catch(notify);
-  }
+  instrument.update(next);
+  const wood = element<HTMLSelectElement>("preset-select").querySelector<HTMLOptionElement>('[value="half-time-v1"]');
+  const woodName = modeField.value === "personal-guide" ? "木鼓 · 逐跳主拍" : "半速木鼓";
+  if (wood && wood.textContent !== woodName) wood.textContent = woodName;
   if (next.error) notify(next.error);
 }
 
 async function connect() {
   await openSession();
-  if (leaving) return;
+  if (leaving || !account || live.hidden || ws) return;
   const url = new URL("/api/stream", location.href);
   url.protocol = "ws:";
   url.searchParams.set("client", client);
@@ -352,12 +440,14 @@ async function connect() {
     for (const item of packet.events) acceptEvent(item, packet.backlog);
   };
   connection.onclose = event => {
+    if (ws !== connection) return;
+    ws = undefined;
     if (event.code === 1008) return sessionChanged();
     if (status) {
       stopAudio(status.server_mono - (status.started_mono ?? status.server_mono));
       update({...status, controller: false});
     }
-    if (!leaving) setTimeout(() => void connect().catch(notify), 750);
+    if (!leaving && !live.hidden) setTimeout(() => void connect().catch(notify), 750);
   };
 }
 
@@ -370,9 +460,14 @@ async function recoverControl() {
 
 async function useAudio() {
   audio ??= new LiveAudio();
-  await audio.context.resume();
+  let deadline: number | undefined;
+  try {
+    await Promise.race([audio.context.resume(), new Promise<never>((_, reject) => {
+      deadline = window.setTimeout(() => reject(new Error("点「启用声音并开始」，允许此页播放声音。")), 1500);
+    })]);
+  } finally {window.clearTimeout(deadline);}
   refreshVolume();
-  if (audio.context.state !== "running") throw new Error("无法启用声音，请检查浏览器和输出设备。");
+  if (audio.context.state !== "running") throw new Error("启用声音后即可开始，请检查浏览器播放权限。");
 }
 
 function refreshVolume() {
@@ -401,29 +496,88 @@ async function changeTransport(action: string, extra = {}, stop = true) {
   }
 }
 
-control.onclick = handle(async () => {
-  await useAudio();
-  await synchronize();
-  update(await send("control"));
-  desiredControl = true;
+async function ensureControl() {
+  if (!status?.controller) {
+    update(await send("control"));
+    desiredControl = true;
+  }
+  if (offset == null) await synchronize();
+}
+
+function configure(action: () => Promise<void>) {
+  return handle(async () => {
+    if (setupPending) return;
+    setupPending = true;
+    if (status) update(status);
+    try {await action();}
+    finally {
+      setupPending = false;
+      if (status) update(status);
+    }
+  });
+}
+
+async function listenDefault() {
+  if (!status?.listen && !status?.id) update(await send("listen", {bind: "0.0.0.0", port: 5005}));
+}
+
+async function startMotion() {
+  await profileLoad;
+  startKey ??= crypto.randomUUID();
+  const result = await send("start", {id: startKey, ...(selectedSport() === "running"
+    ? {preset: styleField.value} : {...instrument.selection(), mode: modeField.value})});
+  startKey = undefined;
+  update(result);
+  if (result.saved) location.assign("/review?id=" + result.saved);
+  if (result.id) {
+    localStorage.setItem(scopedKey("sport"), selectedSport());
+    element("live-title").focus({preventScroll: true});
+  }
+}
+
+async function unlockForStart() {
+  try {
+    await useAudio();
+    needsAudio = false;
+    return true;
+  } catch {
+    needsAudio = true;
+    notify("请点「启用声音并开始」或「启用声音并继续」，允许浏览器播放声音。");
+    return false;
+  }
+}
+
+control.onclick = configure(async () => {
+  await ensureControl();
+  await listenDefault();
 });
 element<HTMLFormElement>("listener-form").onsubmit = event => {
   event.preventDefault();
-  handle(async () => update(await send("listen", {bind: element<HTMLInputElement>("bind").value.trim(),
-    port: element<HTMLInputElement>("port").valueAsNumber})))();
+  configure(async () => {
+    await ensureControl();
+    update(await send("listen", {bind: element<HTMLInputElement>("bind").value.trim(),
+      port: element<HTMLInputElement>("port").valueAsNumber}));
+  })();
 };
-claim.onclick = handle(async () => update(await send("claim", {ip: sources.value})));
+claim.onclick = configure(async () => {
+  update(await send("claim", {ip: sources.value}));
+  requestAnimationFrame(() => {if (!start.hidden) start.focus({preventScroll: true});});
+});
 audition.onclick = handle(async () => {
   await useAudio();
   audio?.audition(.6);
 });
 runTrial.onclick = handle(async () => update(await send(status?.trial ? "trial-stop" : "trial-start")));
-start.onclick = handle(async () => {
-  await useAudio();
-  startKey ??= crypto.randomUUID();
-  update(await send("start", {id: startKey, ...(selectedSport() === "running"
-    ? {preset: styleField.value} : {...instrument.selection(), mode: modeField.value})}));
-  startKey = undefined;
+start.onclick = configure(async () => {
+  if (await unlockForStart()) {
+    await ensureControl();
+    await startMotion();
+  }
+});
+resume.onclick = configure(async () => {
+  if (!await unlockForStart()) return;
+  await ensureControl();
+  element("live-title").focus({preventScroll: true});
 });
 pause.onclick = handle(async () => {
   if (!status?.id) return;
@@ -439,6 +593,7 @@ mute.onclick = handle(async () => {
   if (result) update(result);
 });
 resync.onclick = handle(async () => {
+  searchSince = undefined;
   const result = await changeTransport("resync");
   if (result) update(result);
 });
@@ -449,17 +604,12 @@ mark.onclick = handle(async () => {
 });
 end.onclick = handle(async () => {
   if (!status?.id) return;
-  const guided = Boolean(status.guidance);
   const saved = await changeTransport("end");
   if (!saved) return;
   await flushReceipts();
+  await flushReceipts();
   update(saved);
-  message.textContent = "现场演奏已保存。";
-  if (saved.saved && guided) {
-    location.assign("/review?id=" + saved.saved);
-    return;
-  }
-  await loadTakes();
+  if (saved.saved) location.assign("/review?id=" + saved.saved);
 });
 project.onclick = handle(async () => {
   const tab = window.open("about:blank", "_blank");
@@ -477,63 +627,8 @@ stopProject.onclick = handle(async () => {
 });
 element<HTMLButtonElement>("stage-mode").onclick = handle(async () => {
   if (document.fullscreenElement) await document.exitFullscreen();
-  else await document.querySelector(".live-stage")?.requestFullscreen();
+  else await active.requestFullscreen();
 });
-
-async function loadTakes() {
-  const takes = await request<Take[]>("/api/takes");
-  const list = element("take-list");
-  list.replaceChildren();
-  for (const take of takes.filter(take => take.status !== "recording")) {
-    const row = document.createElement("div");
-    row.className = "take-row";
-    const label = document.createElement("span");
-    const instrument = typeof take.snapshot === "string" ? JSON.parse(take.snapshot) : take.snapshot;
-    label.textContent = sportName(instrument.sport) + " · " + (instrument.profile ?? "访客") + " · " + new Date(take.started).toLocaleString() + " · " + timeLabel(take.duration)
-      + (take.status === "recoverable" ? " · 可恢复草稿" : "");
-    const play = document.createElement("button");
-    play.textContent = "回听";
-    play.onclick = handle(async () => {
-      if (status?.id) throw new Error("请先结束当前演奏。");
-      const detail = await request<Take>("/api/takes/" + take.id);
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
-      previewUrl = URL.createObjectURL(await renderWav(playedBeats(detail), Math.max(.05, detail.duration),
-        instrument.sport === "running" || Boolean(instrument.guidance_version)));
-      preview.src = previewUrl;
-      preview.hidden = false;
-      await preview.play();
-    });
-    const log = document.createElement("button");
-    log.textContent = "事件与回执";
-    log.onclick = handle(async () => {
-      const detail = await request<Take>("/api/takes/" + take.id);
-      download(new Blob([JSON.stringify(detail, null, 2)], {type: "application/json"}), "BeatDance-" + take.id + ".json");
-    });
-    const work = document.createElement("button");
-    work.textContent = take.status === "recoverable" ? "恢复为作品" : "打开为作品";
-    work.onclick = handle(async () => {
-      const result = await request<{id: string}>("/api/works/from-take", {id: take.id});
-      location.assign("/works?id=" + result.id);
-    });
-    const review = document.createElement("a");
-    review.href = "/review?id=" + take.id;
-    review.textContent = "节律复盘";
-    row.append(label, play, review, log, work);
-    list.append(row);
-  }
-  if (!list.childElementCount) list.textContent = "保存演奏后可在这里回听。";
-}
-
-function playedBeats(take: Take) {
-  const scheduled = new Set(take.receipts.filter(row => row.kind === "scheduled").map(row => row.seq));
-  const cutoffs = new Map(take.receipts.filter(row => row.kind === "cutoff").map(row => [row.seq, row]));
-  return take.events.flatMap(event => {
-    if (!event.beat || !scheduled.has(event.seq)) return [];
-    const cutoff = cutoffs.get(event.seq);
-    return cutoff?.cancelled ? [] : [{...event.beat, cutoff_s: cutoff?.at_s,
-      music: event.beat.music && {...event.beat.music, cutoff_s: cutoff?.at_s}}];
-  });
-}
 
 const instrument = new Instrument(async (action, values) => update(await send(action, values)),
   async (notes, brightness) => {
@@ -541,30 +636,109 @@ const instrument = new Instrument(async (action, values) => update(await send(ac
     audio?.audition(brightness, notes);
   }, notify);
 await ready;
-const initialSport = new URLSearchParams(location.search).get("sport") ?? localStorage.getItem(scopedKey("sport"));
-sportField.value = initialSport === "running" ? "running" : "jump-rope";
-sportDisplay();
+
+const hoverRope = jumpPrint(element<HTMLCanvasElement>("home-rope"));
+const hoverRun = jumpPrint(element<HTMLCanvasElement>("home-run"), true);
+for (const link of document.querySelectorAll<HTMLAnchorElement>("[data-motion-sport]")) {
+  const paint = link.dataset.motionSport === "running" ? hoverRun : hoverRope;
+  let step = 0;
+  const show = () => paint(step = step % 4 + 1, 113, .55);
+  link.addEventListener("pointerenter", show);
+  link.addEventListener("focus", show);
+  link.addEventListener("pointerleave", () => paint());
+  link.addEventListener("blur", () => paint());
+  link.onclick = event => {
+    if (!account || event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    event.preventDefault();
+    if (setupPending) return;
+    history.pushState(null, "", link.href);
+    route(true);
+    // This must run inside the tap, before checking the lease or waiting for the socket.
+    const audioReady = unlockForStart();
+    configure(async () => {
+      const available = await audioReady;
+      let availability = await request<Readiness>("/api/live/readiness");
+      for (const delay of [140, 240, 280]) {
+        if (!availability.paired || !availability.busy || availability.resume || status?.controller) break;
+        await new Promise(resolve => setTimeout(resolve, delay));
+        availability = await request<Readiness>("/api/live/readiness");
+      }
+      homeReady = availability;
+      if (availability.resume || availability.busy && !status?.controller) return;
+      await ensureControl();
+      if (devicePaired() && available) await startMotion();
+      else await listenDefault();
+    })();
+  };
+}
+
+element<HTMLAnchorElement>("back-home").onclick = event => {
+  if (event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+  event.preventDefault();
+  history.pushState(null, "", "/");
+  if (!status?.id) desiredControl = false;
+  route(true);
+};
+window.addEventListener("popstate", () => route(true));
+
+sampleButton.onclick = async () => {
+  if (!sample.paused) {sample.pause(); return;}
+  sampleButton.disabled = true;
+  try {
+    if (!sampleUrl) {
+      const score = await request<{duration_s: number; variants: Record<string, Beat[]>}>("/api/composition?id=demo-guidance");
+      const guide = score.variants["personal-guide"].filter(beat => beat.cancelled_s === null);
+      if (!guide.length) throw new Error("示例暂时无法播放。");
+      const from = Math.max(0, guide[0].target_s - .25);
+      const end = Math.min(score.duration_s, from + 14);
+      sampleBeats = guide.filter(beat => beat.target_s < end).map(beat => ({...beat, target_s: beat.target_s - from,
+        cutoff_s: beat.cutoff_s == null ? undefined : beat.cutoff_s - from,
+        music: beat.music && {...beat.music, cutoff_s: beat.music.cutoff_s == null ? undefined : beat.music.cutoff_s - from,
+          notes: beat.music.notes.map(note => ({...note, start_s: note.start_s - from, end_s: note.end_s - from}))}}));
+      sampleUrl = URL.createObjectURL(await renderWav(sampleBeats, end - from));
+      sample.src = sampleUrl;
+    }
+    await sample.play();
+  } catch (error) {element("home-status").textContent = String(error);}
+  finally {sampleButton.disabled = false;}
+};
+for (const event of ["play", "pause", "ended"]) sample.addEventListener(event, () => {
+  const playing = !sample.paused && !sample.ended;
+  element("sample-strip").dataset.playing = String(playing);
+  sampleButton.textContent = playing ? "暂停示例" : "试听 ▷";
+  sampleButton.setAttribute("aria-pressed", String(playing));
+  if (!playing) hoverRope();
+});
+sample.ontimeupdate = () => {
+  if (sample.paused) return;
+  const key = sampleBeats.findLastIndex(beat => beat.target_s <= sample.currentTime);
+  if (key < 0 || key === sampleKey) return;
+  sampleKey = key;
+  const beat = sampleBeats[key];
+  hoverRope(beat.beat, beat.drum_bpm, beat.brightness);
+};
+
+route();
 window.addEventListener("studio-session-ended", () => {
   leaving = true;
   ws?.close();
   void audio?.context.close();
-  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  if (sampleUrl) URL.revokeObjectURL(sampleUrl);
   pending.clear();
 });
-void instrument.load().catch(notify);
-void connect().catch(notify);
-void loadTakes().catch(notify);
 setInterval(() => void flushReceipts(), 350);
-setInterval(() => { if (status?.controller) void synchronize().catch(notify); }, 12_000);
+setInterval(() => {if (!live.hidden && !status?.controller) void checkReadiness();}, 800);
+setInterval(() => {if (status?.controller && live.hidden === false) void synchronize().catch(notify);}, 12_000);
 window.addEventListener("pagehide", () => {
   leaving = true;
+  sample.pause();
   stopAudio((status?.server_mono ?? 0) - (status?.started_mono ?? 0));
   ws?.close();
+  ws = undefined;
 });
-
 window.addEventListener("pageshow", event => {
   if (event.persisted) {
     leaving = false;
-    void connect().catch(notify);
+    route();
   }
 });

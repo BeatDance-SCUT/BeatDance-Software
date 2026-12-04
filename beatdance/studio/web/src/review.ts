@@ -1,193 +1,366 @@
 import {renderWav, type Beat} from "./audio.js";
-import {guideLabel} from "./guidance.js";
-import {download, element, ready, request} from "./local.js";
+import {binary, download, element, ready, request, timeLabel} from "./local.js";
+import {navigationBack, type MotionMetrics, type MotionRow} from "./motion-data.js";
+import {sportName, sports} from "./sport.js";
 
-type Action = {time_s: number; motion_period_s: number | null; take_segment: number; section: number};
-type MainBeat = {time_s: number; bpm: number | null; status: string; take_segment: number; section: number};
+type MusicVersion = {id: string; title: string; revision: string; duration: number; offset: number};
 type Pair = {time: number; offset_seconds: number | null};
 type Assessment = Record<"effort" | "comfort" | "difficulty", number | null>;
-interface Review {
-  version: string;
-  actions: Action[];
-  beats: MainBeat[];
+interface Guide {
+  beats: {time_s: number; bpm: number | null; status: string; take_segment: number; section: number}[];
   markers: {time_s: number; reason: string}[];
+  recoveries: {start_s: number; end_s: number | null; actions_to_return: number | null; verified: boolean}[];
   matches: Pair[];
-  recoveries: {start_s: number; end_s: number | null; actions_to_return: number | null}[];
-  playback: Beat[];
 }
-interface TakeReview {id: string; started: string; duration: number; assessment: Assessment | null; review: Review | null}
+interface Detail extends MotionRow {
+  origin: string;
+  capture: string | null;
+  metrics: MotionMetrics | null;
+  works: MusicVersion[];
+  previous: {id: string; day: string} | null;
+  take?: {id: string; duration: number; status: string; assessment: Assessment | null; guide: Guide | null;
+    gaps: number[]; unknown: number; song: boolean; playback: Beat[]};
+}
+interface Excerpt {start: number; end: number; title: string; text: string}
 
 const query = new URLSearchParams(location.search);
-const id = query.get("id");
+const back = navigationBack(query);
 const seek = element<HTMLInputElement>("review-seek");
-const chart = element("review-chart");
 const canvas = element<HTMLCanvasElement>("review-plot");
+const chart = element("review-chart");
 const ctx = canvas.getContext("2d")!;
 const audio = element<HTMLAudioElement>("review-audio");
 const play = element<HTMLButtonElement>("review-play");
 const form = element<HTMLFormElement>("review-form");
 const message = element("review-message");
-const format = (value: number) => value.toFixed(2) + " 秒";
-const statusNames: Record<string, string> = {scheduled: "浏览器已排程", missed: "错过排程", muted: "静音",
-  cancelled: "已取消", unknown: "回执未知", interrupted: "控制操作期间未奏"};
-let take: TakeReview;
-let review: Review;
-let position = 0;
+const format = (time: number) => time.toFixed(2) + " 秒";
+let record: Detail;
+let duration = .05;
+let start = 0, end = 0;
 let audioUrl: string | undefined;
+let playbackEnd: number | undefined;
+let playTimer: number | undefined;
+
+const evidenceLabels: Record<string, string> = {entry: "音乐首次入拍", reentry: "音乐重新入拍",
+  change_start: "音乐逐渐换速", change_settled: "音乐来到新速度", hold_variation: "音乐保持原拍",
+  hold_missing: "音乐保持原拍", phase: "音乐微调拍点", signal_gap: "腕带信号中断", motion_stopped: "运动停止"};
+
+function report(error: unknown, target = message) {
+  target.textContent = error instanceof Error ? error.message : String(error);
+}
 
 function draw() {
-  if (!review) return;
+  if (!record) return;
   const w = canvas.clientWidth, h = canvas.clientHeight;
   if (!w || !h) return;
-  const scale = devicePixelRatio || 1;
+  const scale = Math.min(devicePixelRatio || 1, 2);
   canvas.width = Math.round(w * scale);
   canvas.height = Math.round(h * scale);
   ctx.scale(scale, scale);
   const theme = getComputedStyle(document.documentElement);
   const color = (name: string) => theme.getPropertyValue("--" + name).trim();
-  const x = (seconds: number) => seconds / take.duration * w;
-  const rates = [...review.actions.flatMap(a => a.motion_period_s ? [60 / a.motion_period_s] : []),
-    ...review.beats.flatMap(b => b.bpm ? [b.bpm] : [])];
-  const low = Math.min(95, ...rates), high = Math.max(145, ...rates);
-  const y = (bpm: number) => 12 + (high - bpm) / (high - low) * (h - 61);
+  const x = (seconds: number) => seconds / duration * w;
+  const guide = record.take?.guide;
+  const intervals = record.metrics?.intervals ?? [];
+  const wide = record.sport === "running";
+  const rates = [...intervals.map(i => i.rate), ...(guide?.beats.flatMap(b => b.bpm ? [b.bpm] : []) ?? [])];
+  const low = Math.min(wide ? 120 : 90, ...rates), high = Math.max(wide ? 190 : 150, ...rates);
+  const y = (rate: number) => 14 + (high - rate) / (high - low) * (h - 55);
+  for (const [a, b, state] of record.metrics?.timeline ?? []) {
+    if (state === "active") continue;
+    ctx.fillStyle = color(state === "gap" ? "warm" : "rest");
+    ctx.globalAlpha = .42;
+    ctx.fillRect(x(a), 0, x(b - a), h);
+  }
+  ctx.globalAlpha = 1;
   ctx.lineWidth = 1;
   ctx.strokeStyle = color("line");
   ctx.fillStyle = color("muted");
   ctx.font = "11px system-ui";
-  for (const bpm of [low, (low + high) / 2, high]) {
-    ctx.beginPath(); ctx.moveTo(0, y(bpm)); ctx.lineTo(w, y(bpm)); ctx.stroke();
-    ctx.fillText(Math.round(bpm).toString(), 4, y(bpm) + 12);
-  }
-  for (const mark of review.markers.filter(m => !["hold_variation", "change_step"].includes(m.reason))) {
-    const at = x(mark.time_s);
-    ctx.fillStyle = color("hat");
-    ctx.globalAlpha = .30;
-    ctx.fillRect(at, 0, 1, h);
-    ctx.globalAlpha = 1;
-    ctx.beginPath(); ctx.moveTo(at - 3, 0); ctx.lineTo(at + 3, 0); ctx.lineTo(at, 7); ctx.fill();
+  for (const rate of [low, (low + high) / 2, high]) {
+    ctx.beginPath(); ctx.moveTo(0, y(rate)); ctx.lineTo(w, y(rate)); ctx.stroke();
+    ctx.fillText(Math.round(rate).toString(), 5, y(rate) + 12);
   }
   function curve(points: {time: number; rate: number; span: string}[], ink: string) {
+    ctx.strokeStyle = color(ink);
+    ctx.fillStyle = color(ink);
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    let previous = {time: -100, span: ""};
+    let previous: typeof points[number] | undefined;
     for (const point of points) {
-      if (point.span !== previous.span || point.time - previous.time > 1.15) ctx.moveTo(x(point.time), y(point.rate));
-      else ctx.lineTo(x(point.time), y(point.rate));
+      if (!previous || point.span !== previous.span || point.time - previous.time > 1.3) {
+        ctx.fillRect(x(point.time) - 1, y(point.rate) - 1, 3, 3);
+        ctx.moveTo(x(point.time), y(point.rate));
+      } else ctx.lineTo(x(point.time), y(point.rate));
       previous = point;
     }
-    ctx.lineWidth = 2; ctx.strokeStyle = color(ink); ctx.stroke();
+    ctx.stroke();
   }
-  curve(review.actions.flatMap(a => a.motion_period_s ? [{time: a.time_s, rate: 60 / a.motion_period_s,
-    span: `${a.take_segment}/${a.section}`}] : []), "melody");
-  curve(review.beats.flatMap(b => b.bpm ? [{time: b.time_s, rate: b.bpm, span: `${b.take_segment}/${b.section}`}] : []), "kick");
-  for (const beat of review.beats) {
-    ctx.fillStyle = color(beat.status === "scheduled" ? "kick" : "muted");
-    ctx.fillRect(x(beat.time_s), h - 16, 2, beat.status === "scheduled" ? 11 : 5);
+  curve(intervals.map(i => ({time: i.end, rate: i.rate, span: String(i.run)})), "melody");
+  curve(guide?.beats.flatMap(beat => beat.bpm ? [{time: beat.time_s, rate: beat.bpm,
+    span: `${beat.take_segment}/${beat.section}`}] : []) ?? [], "kick");
+  for (const mark of guide?.markers ?? []) {
+    if (!(mark.reason in evidenceLabels) || mark.reason === "hold_variation") continue;
+    ctx.fillStyle = color("hat");
+    const at = x(mark.time_s);
+    ctx.beginPath(); ctx.moveTo(at - 3, 0); ctx.lineTo(at + 3, 0); ctx.lineTo(at, 6); ctx.fill();
   }
-  for (const pair of review.matches) {
-    if (pair.offset_seconds == null) continue;
-    ctx.fillStyle = color(Math.abs(pair.offset_seconds) > .060 ? "hat" : "melody");
-    ctx.fillRect(x(pair.time), h - 29 - pair.offset_seconds * 90, 2, 3);
+  for (const beat of record.take?.playback ?? []) {
+    ctx.fillStyle = color("kick"); ctx.fillRect(x(beat.target_s), h - 12, 2, 8);
   }
-}
-
-function locate(time: number, save = true) {
-  if (!take) return;
-  position = Math.min(take.duration, Math.max(0, Number.isFinite(time) ? time : 0));
-  seek.value = String(position);
-  element("review-cursor").style.left = (position / take.duration * 100) + "%";
-  element("review-position").textContent = format(position) + " / " + format(take.duration);
-  const beat = review.beats.reduce<MainBeat | undefined>((best, item) =>
-    !best || Math.abs(item.time_s - position) < Math.abs(best.time_s - position) ? item : best, undefined);
-  const pair = review.matches.reduce<Pair | undefined>((best, item) =>
-    !best || Math.abs(item.time - position) < Math.abs(best.time - position) ? item : best, undefined);
-  const drift = pair?.offset_seconds == null || Math.abs(pair.time - position) > .25 ? ""
-    : " · 动作偏差 " + (pair.offset_seconds >= 0 ? "+" : "") + Math.round(pair.offset_seconds * 1000) + " ms";
-  element("review-nearest").textContent = beat && Math.abs(beat.time_s - position) < .35
-    ? "邻近主拍 " + format(beat.time_s) + " · " + (statusNames[beat.status] ?? beat.status) + drift : "";
-  if (save) {
-    query.set("t", position.toFixed(3));
-    history.replaceState(null, "", "?" + query);
+  for (const gap of record.take?.gaps ?? []) {
+    ctx.fillStyle = color("hat"); ctx.fillRect(x(gap), h - 12, 2, 5);
   }
 }
 
-function jump(time: number) {
-  locate(time);
-  if (audio.readyState) audio.currentTime = position;
+function extent(time: number, length = 7) {
+  const at = Math.max(0, Math.min(duration - .01, time));
+  return [at, Math.min(duration, at + length)] as const;
+}
+
+function excerpt(at: number, title: string, text: string, length = 7): Excerpt {
+  const [start, end] = extent(Math.max(0, at), length);
+  return {start, end, title, text};
+}
+
+function evidence() {
+  const guide = record.take?.guide;
+  const verified = guide?.recoveries.find(episode => episode.verified && episode.actions_to_return != null && episode.end_s != null);
+  if (verified) return excerpt(verified.start_s - 1.5, `偏离后第 ${verified.actions_to_return} 跳回到参考范围`,
+    "连续三次动作落回偏离前的参考拍线，且都与浏览器已排程主拍配对。", verified.end_s! - verified.start_s + 3);
+  for (const reason of ["hold_variation", "change_start", "reentry", "entry"]) {
+    const marker = guide?.markers.find(item => item.reason === reason);
+    if (marker) return excerpt(marker.time_s - 1.4, evidenceLabels[reason],
+      reason === "hold_variation" ? "动作间隔发生波动，音频排程保持当前速度。" : "这里有一条引导器的拍点决策，可查看对应动作与主拍。");
+  }
+  const runs = (record.metrics?.timeline ?? []).filter(item => item[2] === "active");
+  const longest = runs.reduce<typeof runs[number] | undefined>((best, item) =>
+    !best || item[1] - item[0] > best[1] - best[0] ? item : best, undefined);
+  if (longest) return excerpt(longest[0], record.sport === "running" ? "最长连续跑段" : "最长连续跳段",
+    `${format(longest[0])}开始 · 持续 ${format(longest[1] - longest[0])}`, Math.min(9, longest[1] - longest[0]));
+}
+
+function address(id: string, low: number, high: number) {
+  const params = new URLSearchParams({id, back, t: low.toFixed(3), end: high.toFixed(3)});
+  return "/review?" + params;
+}
+
+function workLink(version: MusicVersion) {
+  const low = Math.max(0, Math.min(start - version.offset, version.duration - .04));
+  const high = Math.max(low + .04, Math.min(end - version.offset, version.duration));
+  return "/works?" + new URLSearchParams({id: version.id, revision: version.revision,
+    start: low.toFixed(3), end: high.toFixed(3), back});
+}
+
+function cursor(time: number) {
+  element("review-cursor").style.left = time / duration * 100 + "%";
+  element("review-position").textContent = format(time) + " / " + format(duration);
+}
+
+function select(time: number, length = 7, save = true) {
+  [start, end] = extent(time, length);
+  seek.value = String(start);
+  seek.setAttribute("aria-valuetext", format(start));
+  cursor(start);
+  const window = element("review-window");
+  window.style.left = start / duration * 100 + "%";
+  window.style.width = (end - start) / duration * 100 + "%";
+  const errors = (record.take?.guide?.matches ?? []).filter(pair => pair.time >= start && pair.time <= end && pair.offset_seconds != null);
+  const average = errors.length ? Math.round(errors.reduce((sum, pair) => sum + pair.offset_seconds!, 0) / errors.length * 1000) : null;
+  element("review-nearest").textContent = `选段 ${format(start)} – ${format(end)}` + (average == null ? ""
+    : ` · ${errors.length} 个配对 · 平均动作偏差 ${average >= 0 ? "+" : ""}${average} ms`);
+  for (const anchor of element("review-versions").querySelectorAll<HTMLAnchorElement>("a")) {
+    const version = record.works.find(item => item.revision === anchor.dataset.revision);
+    if (version) anchor.href = workLink(version);
+  }
+  if (record.previous) element<HTMLAnchorElement>("review-compare").href = "/rhythms?" + new URLSearchParams({
+    id: record.id, compare: record.previous.id, t: start.toFixed(3), end: end.toFixed(3)});
+  if (save) history.replaceState(null, "", address(record.id, start, end));
+}
+
+const scrollBehavior = (): ScrollBehavior => document.documentElement.dataset.motion === "reduce" ||
+  matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth";
+
+function navigateExcerpt(item: Excerpt) {
+  audio.pause();
+  select(item.start, item.end - item.start);
+  element("score-title").focus({preventScroll: true});
+  element("score-panel").scrollIntoView({behavior: scrollBehavior(), block: "start"});
 }
 
 async function initialize() {
   await ready;
-  if (!id) throw new Error("请从现场记录或节律画像打开一次演奏。");
-  take = await request<TakeReview>("/api/takes/" + encodeURIComponent(id) + "/review");
-  element("review-meta").textContent = new Date(take.started).toLocaleString();
-  if (!take.review) {
-    message.textContent = "本次未记录引导数据。可在现场记录中回听原版。";
-    return;
+  const id = query.get("id");
+  if (!id || !/^[a-f\d-]{32,36}$/i.test(id)) throw new Error("请从运动记录或节律画像打开一次运动。");
+  element<HTMLAnchorElement>("review-back").href = back;
+  record = await request<Detail>("/api/records/" + encodeURIComponent(id));
+  duration = Math.max(.05, record.take?.duration ?? 0, record.metrics?.duration ?? 0);
+  const sport = record.sport ? sports[record.sport] : null;
+  element("review-title").firstChild!.textContent = sportName(record.sport) + "复盘";
+  const origin = {capture: "历史采集", import: "导入记录", synthetic: "合成示例"}[record.origin] ?? "";
+  element("review-meta").textContent = [new Date(record.started).toLocaleString(), origin,
+    record.take?.status === "recoverable" ? "待恢复草稿" : ""].filter(Boolean).join(" · ");
+  const metrics = record.metrics;
+  element("review-summary").dataset.sport = record.sport ?? "unknown";
+  element("review-count-label").textContent = sport?.count ?? "动作数";
+  element("review-count").textContent = metrics ? String(metrics.count) : "—";
+  element("review-count-unit").textContent = sport?.countUnit ?? "";
+  element("review-effective").textContent = metrics ? timeLabel(metrics.effective) : "—";
+  element("review-duration").textContent = metrics ? "总时长 " + timeLabel(metrics.duration) : "";
+  element("review-rate-label").textContent = sport ? "典型" + (record.sport === "running" ? "步频" : "跳频") : "典型频率";
+  element("review-rate").textContent = metrics?.frequency == null ? "—" : String(Math.round(metrics.frequency));
+  element("review-rate-unit").textContent = sport?.unit ?? "";
+  element("curve-caption").textContent = record.sport === "running" ? "步频" : "跳频";
+  const guide = record.take?.guide;
+  const blocked = !metrics?.intervals.length && !guide;
+  const focus = evidence();
+  element("spotlight-title").textContent = focus?.title ?? "运动记录已保存";
+  element("spotlight-detail").textContent = focus?.text ?? (record.sport ? "这次的连续动作较少，可以查看已记录的运动信息。" : "确认运动项目后，可查看动作间隔与分段曲线。");
+  const jump = element<HTMLButtonElement>("review-focus");
+  jump.hidden = !focus;
+  jump.onclick = () => {if (focus) navigateExcerpt(focus);};
+  const compare = element<HTMLAnchorElement>("review-compare");
+  compare.hidden = !record.previous || blocked;
+  const music = record.take;
+  play.hidden = !music?.playback.length;
+  element("review-edit").hidden = !music?.playback.length || record.works.length !== 0;
+  element("review-music-jump").hidden = !music?.playback.length && !record.works.length && !record.capture;
+  element("guide-legend").hidden = !guide;
+  element("gap-legend").hidden = !music?.gaps.length;
+  element("score-panel").hidden = blocked;
+  element("review-assessment").hidden = !music;
+  element("review-raw").hidden = !record.capture;
+  element("review-export").hidden = !music;
+  element("review-classify").hidden = Boolean(record.sport) || !record.capture;
+  const arrange = element<HTMLAnchorElement>("review-arrange");
+  arrange.hidden = !record.capture || !record.sport || Boolean(music?.playback.length);
+  if (record.capture) arrange.href = "/studio?" + new URLSearchParams({material: record.capture});
+  element("music-evidence").textContent = music?.playback.length
+    ? (music.gaps.length ? `${music.gaps.length} 个拍点缺少可回听的排程，曲线上标出了这些位置。` : "按现场浏览器的排程回执回听。")
+    : record.works.length ? "可打开下方的相关音乐版本。" : "本次没有可回听的现场排程。";
+  if (record.sport === "running" && metrics) element("review-pairing").textContent =
+    `${metrics.runs.length} 个连续跑段 · ${metrics.arm_count} 次完整摆臂`
+    + (metrics.arm_frequency == null ? "" : ` · 摆臂频率 ${Math.round(metrics.arm_frequency)} 次/分`);
+  else if (record.sport === "jump-rope") element("review-pairing").textContent = guide ?
+    `动作估计与主拍目标在 ±100 ms 内一对一配对 · ${guide.matches.filter(item => item.offset_seconds != null).length} 次配对` : "本次未记录引导数据。";
+  const versions = record.works.map(version => {
+    const link = document.createElement("a");
+    link.className = "movement-link";
+    link.dataset.revision = version.revision;
+    link.textContent = version.title + " · " + version.revision.slice(0, 6) + " ↗";
+    return link;
+  });
+  element("review-versions").replaceChildren(...versions);
+  const markers: Excerpt[] = [];
+  if (focus) markers.push(focus);
+  for (const marker of guide?.markers ?? []) {
+    if (!evidenceLabels[marker.reason] || markers.some(item => Math.abs(item.start - Math.max(0, marker.time_s - 1.4)) < 1.4)) continue;
+    markers.push(excerpt(marker.time_s - 1.4, evidenceLabels[marker.reason], ""));
   }
-  review = take.review;
-  seek.max = String(take.duration);
-  const markers = review.markers.filter(m => !["hold_variation", "change_step"].includes(m.reason));
-  const locations = [...markers.map(m => ({time: m.time_s, label: guideLabel(m.reason)})),
-    ...review.recoveries.map(m => ({time: m.start_s, label: m.actions_to_return == null
-      ? "偏离后未观察到恢复" : "偏离后 " + m.actions_to_return + " 跳恢复"}))].sort((a, b) => a.time - b.time);
-  element("review-cues").replaceChildren(...locations.map(item => {
+  if (!markers.length || !guide) for (const part of (record.metrics?.timeline ?? []).filter(part => part[2] === "active").slice(0, 12)) {
+    if (markers.some(marker => Math.abs(marker.start - part[0]) < .06)) continue;
+    markers.push(excerpt(part[0], sportName(record.sport) + "片段", "", Math.min(9, part[1] - part[0])));
+  }
+  element("review-cues").replaceChildren(...markers.map(item => {
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = format(item.time) + " · " + item.label;
-    button.onclick = () => jump(item.time);
+    button.textContent = format(item.start) + " · " + item.title;
+    button.onclick = () => {audio.pause(); select(item.start, item.end - item.start);};
     return button;
   }));
-  const paired = review.matches.filter(m => m.offset_seconds != null).length;
-  const planned = review.beats.filter(b => b.status === "scheduled").length;
-  element("review-pairing").textContent = `±100 ms 内配对 ${paired} 跳 · 未配对动作 ${review.actions.length - paired} · 未配对已排程主拍 ${planned - paired} · 浏览器回执用于复现排程`;
-  for (const key of ["effort", "comfort", "difficulty"] as const) {
-    const field = form.elements.namedItem(key) as HTMLInputElement;
-    field.value = take.assessment?.[key]?.toString() ?? "";
-  }
+  for (const field of ["effort", "comfort", "difficulty"] as const)
+    (form.elements.namedItem(field) as HTMLInputElement).value = music?.assessment?.[field]?.toString() ?? "";
+  seek.max = String(duration);
   element("review-content").hidden = false;
-  if (!review.playback.length) {
-    play.disabled = true;
-    message.textContent = "这段演奏没有可用于复听的排程回执。";
-  }
-  locate(Number(query.get("t")), false);
+  const low = query.has("t") ? Number(query.get("t")) : focus?.start ?? 0;
+  const high = query.has("end") ? Number(query.get("end")) : focus?.end ?? low + 7;
+  select(Number.isFinite(low) ? low : 0, Number.isFinite(high - low) && high > low ? high - low : 7, record.id !== id);
   draw();
 }
 
-chart.addEventListener("click", event => {
-  const bounds = chart.getBoundingClientRect();
-  jump((event.clientX - bounds.left) / bounds.width * take.duration);
-});
-seek.oninput = () => jump(seek.valueAsNumber);
-audio.ontimeupdate = () => locate(audio.currentTime, false);
-audio.onpause = () => {if (audio.readyState) locate(audio.currentTime);};
+chart.onclick = event => {
+  audio.pause();
+  const box = chart.getBoundingClientRect();
+  select((event.clientX - box.left) / box.width * duration);
+};
+seek.oninput = () => {audio.pause(); select(seek.valueAsNumber);};
+audio.ontimeupdate = () => {
+  cursor(audio.currentTime);
+  if (playbackEnd !== undefined && audio.currentTime >= playbackEnd) audio.pause();
+};
+audio.onplay = () => {play.textContent = "暂停回听"; play.setAttribute("aria-pressed", "true");};
+audio.onpause = () => {
+  clearTimeout(playTimer);
+  playbackEnd = undefined;
+  play.textContent = "回听选段";
+  play.setAttribute("aria-pressed", "false");
+};
 play.onclick = async () => {
+  if (!record.take) return;
+  if (!audio.paused) {audio.pause(); return;}
+  const feedback = element("review-audio-status");
   try {
     if (!audioUrl) {
       play.disabled = true;
-      audioUrl = URL.createObjectURL(await renderWav(review.playback, Math.max(.05, take.duration)));
+      audioUrl = URL.createObjectURL(await renderWav(record.take.playback, Math.max(.05, record.take.duration), record.take.song));
       audio.src = audioUrl;
       audio.hidden = false;
     }
-    audio.currentTime = position;
+    clearTimeout(playTimer);
+    audio.currentTime = start;
+    playbackEnd = end;
     await audio.play();
-  } catch (error) {message.textContent = String(error);}
+    playTimer = window.setTimeout(() => {audio.pause(); cursor(end);}, Math.max(0, (end - audio.currentTime) * 1000));
+    feedback.textContent = "回听选段 · " + format(start) + " – " + format(end);
+  } catch (error) {report(error, feedback);}
   finally {play.disabled = false;}
 };
-element<HTMLButtonElement>("review-export").onclick = async () => {
+element<HTMLAnchorElement>("review-music-jump").onclick = event => {
+  if (play.hidden) return;
+  event.preventDefault();
+  element("review-music").scrollIntoView({behavior: scrollBehavior(), block: "start"});
+  play.focus({preventScroll: true});
+  play.click();
+};
+element<HTMLButtonElement>("review-edit").onclick = async () => {
+  if (!record.take) return;
   try {
-    const events = await request(`/api/takes/${id}`);
-    download(new Blob([JSON.stringify({events, review}, null, 2)], {type: "application/json"}), `BeatDance-${id}-review.json`);
-  } catch (error) {message.textContent = String(error);}
+    const work = await request<{id: string}>("/api/works/from-take", {id: record.take.id});
+    location.assign("/works?" + new URLSearchParams({id: work.id, start: String(start), end: String(end), back}));
+  } catch (error) {report(error, element("review-audio-status"));}
+};
+element<HTMLButtonElement>("review-export").onclick = async () => {
+  if (!record.take) return;
+  try {
+    const events = await request(`/api/takes/${record.take.id}`);
+    download(new Blob([JSON.stringify({events, guide: record.take.guide}, null, 2)], {type: "application/json"}), `BeatDance-${record.id}-review.json`);
+  } catch (error) {report(error);}
+};
+element<HTMLButtonElement>("review-raw").onclick = async () => {
+  try {download(await binary(`/api/rhythms/${record.id}/raw`), `BeatDance-${record.id}-motion.csv`);}
+  catch (error) {report(error);}
+};
+element<HTMLButtonElement>("review-delete").onclick = async () => {
+  if (!confirm("从运动记录和节律画像删除这次运动？")) return;
+  try {await request("/api/rhythms/delete", {id: record.id}); location.assign(back);}
+  catch (error) {report(error);}
+};
+element<HTMLFormElement>("review-classify").onsubmit = async event => {
+  event.preventDefault();
+  try {
+    await request("/api/rhythms/classify", {id: record.id, sport: element<HTMLSelectElement>("review-classify-sport").value});
+    location.reload();
+  } catch (error) {report(error);}
 };
 form.onsubmit = async event => {
   event.preventDefault();
+  if (!record.take) return;
   const values = Object.fromEntries([...new FormData(form)].map(([name, value]) => [name, value === "" ? null : Number(value)]));
-  try {
-    await request("/api/takes/assessment", {id, ...values});
-    element("assessment-message").textContent = "自评已保存。";
-  } catch (error) {element("assessment-message").textContent = String(error);}
+  const status = element("assessment-message");
+  try {await request("/api/takes/assessment", {id: record.take.id, ...values}); status.textContent = "运动感受已保存。";}
+  catch (error) {report(error, status);}
 };
 new ResizeObserver(draw).observe(canvas);
 window.addEventListener("studio-theme", draw);
-window.addEventListener("pagehide", () => {if (audioUrl) URL.revokeObjectURL(audioUrl);});
-void initialize().catch(error => {message.textContent = error instanceof Error ? error.message : String(error);});
+window.addEventListener("studio-session-ended", () => {if (audioUrl) URL.revokeObjectURL(audioUrl);});
+void initialize().catch(report);

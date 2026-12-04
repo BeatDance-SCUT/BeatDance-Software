@@ -105,3 +105,20 @@ class GuidanceTests(unittest.TestCase):
         self.assertEqual(result["anchor_s"], 2)
         self.assertEqual(result["actions_to_return"], 3)
         self.assertIsNone(take_review({"status": "saved", "snapshot": {}}))
+
+    def test_return_claim_requires_three_consecutive_playback_matches(self):
+        actions = [.5, 1, 1.5, 2, 2.61, 3, 3.5, 4]
+        take = {"status": "saved", "snapshot": {"guidance_version": VERSION},
+                "events": [{"kind": "confirmation", "seq": i, "estimate_s": time, "at_s": time + .1,
+                            "guidance": {"section": 0}, "segment": 0} for i, time in enumerate(actions, 1)],
+                "receipts": []}
+        for number, time in enumerate([2, 3, 3.5, 4], 20):
+            take["events"].append({"kind": "beat", "seq": number, "segment": 0,
+                                   "beat": {"target_s": time, "drum_bpm": 120, "section": 0, "number": number}})
+            if time != 3.5:
+                take["receipts"].append({"seq": number, "kind": "scheduled"})
+        episode, = take_review(take)["recoveries"]
+        self.assertEqual(episode["actions_to_return"], 3)
+        self.assertFalse(episode["verified"])
+        take["receipts"].append({"seq": 22, "kind": "scheduled"})
+        self.assertTrue(take_review(take)["recoveries"][0]["verified"])

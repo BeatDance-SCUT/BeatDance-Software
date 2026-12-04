@@ -7,14 +7,15 @@
   <link rel="stylesheet" href="/studio.css">
   <link rel="stylesheet" href="/session.css">
   <link rel="stylesheet" href="/motion.css">
+  <link rel="stylesheet" href="/movement.css">
   <script type="module" src="/dist/rhythms.js"></script>
 </head>
 <body class="session-page portrait-page">
   <a class="skip-link" href="#main">跳到内容</a>
   <header class="mast"><div class="wrap top">
     <a class="brand" href="/"><b aria-hidden="true"><i></i><i></i><i></i><i></i></b>BeatDance <em>Studio</em></a>
-    <nav aria-label="工作区"><a href="/">素材编曲</a><a href="/live">现场演奏</a><a href="/works">作品库</a><a href="/settings">设置</a><a href="/rhythms" aria-current="page">节律画像</a><a id="account-link" href="/account">登录</a></nav>
-    <div class="account-actions"><button id="logout" type="button" aria-label="保存草稿并退出" hidden><span class="logout-wide">保存草稿并退出</span><span class="logout-compact" aria-hidden="true">退出</span></button>
+    <nav aria-label="主导航"><a href="/">开始运动</a><a href="/records">运动记录</a><a href="/rhythms" aria-current="page">节律画像</a></nav>
+    <div class="account-actions"><a class="settings-tool" href="/settings" aria-label="设置" title="设置">⚙</a><a class="account-tool" id="account-link" href="/account">登录</a><button id="logout" type="button" aria-label="保存草稿并退出" hidden><span class="logout-wide">保存草稿并退出</span><span class="logout-compact" aria-hidden="true">退出</span></button>
     <button id="theme" type="button" aria-pressed="false"><span class="theme-disc" aria-hidden="true"></span><span id="theme-label">亮色</span></button></div>
   </div></header>
   <main class="wrap" id="main">
@@ -23,7 +24,7 @@
         <span class="folio-mark mark-rhythm" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
         <h1 id="portrait-title">我的节律画像<span class="brand-dot">.</span></h1>
         <p>查看每次运动的节奏，对照自己过去的表现。</p>
-        <a class="action-link" href="/live" id="new-motion">开始运动</a>
+        <div class="button-row"><a class="action-link" href="/live" id="new-motion">开始运动</a><a class="movement-link" id="portrait-records" href="/records">浏览运动记录 ↗</a></div>
       </div>
       <div class="portrait-print" aria-hidden="true">
         <div class="portrait-orbits"><i></i><i></i><i></i><i></i></div>
@@ -38,8 +39,6 @@
           <div class="segmented sport-tabs" role="group" aria-label="运动项目">
             <button type="button" data-filter-sport="jump-rope" aria-pressed="true">跳绳</button>
             <button type="button" data-filter-sport="running" aria-pressed="false">跑步</button>
-            <button type="button" data-filter-sport="all" aria-pressed="false">全部</button>
-            <button type="button" data-filter-sport="unclassified" aria-pressed="false">待分类</button>
           </div>
           <select id="rhythm-range" aria-label="时间范围" hidden><option value="7">近 7 天</option><option value="30" selected>近 30 天</option><option value="custom">自定义</option></select>
           <div class="segmented period-tabs" role="group" aria-label="时间范围">
@@ -58,16 +57,6 @@
           <button id="rhythm-export" type="button">下载筛选 CSV <span aria-hidden="true">↓</span></button>
         </div>
       </form>
-      <details class="rhythm-import">
-        <summary>导入原始运动 CSV</summary>
-        <form class="form-row" id="rhythm-import">
-          <label>运动 <select id="import-sport"><option value="jump-rope">跳绳</option><option value="running">跑步</option></select></label>
-          <label>采集时间 <input id="import-time" type="datetime-local"></label>
-          <label>六轴 CSV <input id="raw-csv" type="file" accept=".csv,text/csv" required></label>
-          <label class="check-row"><input id="import-synthetic" type="checkbox">合成或演示数据</label>
-          <button type="submit">导入运动</button>
-        </form>
-      </details>
     </section>
     <p id="rhythm-status" class="session-message" role="status"></p>
     <section class="rhythm-summary" id="rhythm-summary" aria-label="时段摘要"></section>
@@ -85,10 +74,6 @@
         <output class="chart-flag" id="trend-flag" hidden></output>
       </div>
       <p class="hint chart-help" id="trend-help"><span aria-hidden="true">↔</span> 点选查看记录 · 拖动日期区间发起对比</p>
-    </section>
-    <section class="panel rhythm-panel" id="records-panel">
-      <h2>运动记录</h2>
-      <div class="rhythm-table" id="record-table"></div>
     </section>
     <section class="panel rhythm-panel" id="record-detail" hidden>
       <div class="rhythm-heading"><h2 id="record-title">运动明细</h2><button id="delete-record" type="button">删除记录</button></div>

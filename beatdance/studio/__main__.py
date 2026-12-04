@@ -14,7 +14,7 @@ from secrets import compare_digest, token_urlsafe
 from select import select
 from sqlite3 import Error as DatabaseError
 from time import monotonic
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 from zipfile import BadZipFile
 
 from websockets.datastructures import Headers
@@ -36,12 +36,14 @@ from .personal import restore_personal
 from .profiles import PRESETS, Profiles
 from .records import Records, records_csv
 from .sport import sport_id, work_sport
-from .works import MAX_PACKAGE, Works, mix_content
+from .works import MAX_PACKAGE, Works, active_beats, mix_content
 
 
 WEB = Path(__file__).with_name("web")
 ASSETS = {
-    "/": ("index.html", "text/html; charset=utf-8"),
+    "/": ("live.html", "text/html; charset=utf-8"),
+    "/studio": ("music.html", "text/html; charset=utf-8"),
+    "/records": ("records.html", "text/html; charset=utf-8"),
     "/account": ("account.html", "text/html; charset=utf-8"),
     "/rhythms": ("rhythms.html", "text/html; charset=utf-8"),
     "/settings": ("settings.html", "text/html; charset=utf-8"),
@@ -52,8 +54,9 @@ ASSETS = {
     "/studio.css": ("studio.css", "text/css; charset=utf-8"),
     "/session.css": ("session.css", "text/css; charset=utf-8"),
     "/motion.css": ("motion.css", "text/css; charset=utf-8"),
+    "/movement.css": ("movement.css", "text/css; charset=utf-8"),
 }
-for module in ("studio", "cover", "audio", "timing", "session", "local", "instrument", "works", "analysis", "settings", "stage", "account", "rhythms", "sport", "review", "guidance"):
+for module in ("studio", "cover", "audio", "timing", "session", "local", "instrument", "works", "analysis", "settings", "stage", "account", "rhythms", "sport", "review", "guidance", "records", "motion-data", "motion-state"):
     ASSETS[f"/dist/{module}.js"] = (f"dist/{module}.js", "text/javascript; charset=utf-8")
 
 
@@ -206,6 +209,9 @@ class StudioHandler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         params = parse_qs(url.query, keep_blank_values=True)
         try:
+            if url.path == "/" and "material" in params:
+                return self.send_content(b"", "text/plain", HTTPStatus.FOUND,
+                                         headers=[("Location", "/studio?" + urlencode(params, doseq=True))])
             if url.path in ASSETS:
                 path, content_type = ASSETS[url.path]
                 return self.send_content((WEB / path).read_bytes(), content_type)
@@ -233,6 +239,8 @@ class StudioHandler(BaseHTTPRequestHandler):
                 return
             if url.path == "/api/clock":
                 self.send_json({"server_mono": monotonic()})
+            elif url.path == "/api/live/readiness":
+                self.send_json(self.live_readiness())
             elif url.path == "/api/profiles":
                 profile = params.get("id", [None])[0]
                 history = self.space.profiles.history(identity(profile)) if profile else []
@@ -257,7 +265,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self.read_work(url.path, params)
             elif url.path == "/api/storage":
                 self.send_json(self.space.maintenance.storage())
-            elif url.path.startswith("/api/rhythms"):
+            elif url.path == "/api/records" or url.path.startswith(("/api/rhythms", "/api/records/")):
                 with self.server.operations:
                     self.read_rhythms(url.path, params)
             else:
@@ -407,6 +415,17 @@ class StudioHandler(BaseHTTPRequestHandler):
                 server.stage_access = None
             self.send_json(result)
 
+    def live_readiness(self):
+        live = self.server.live
+        access = (self.account["id"], self.account["session"])
+        with live.lock:
+            owned = self.server.live_access == access
+            state = live.status()
+            return {"paired": owned and any(source["ip"] == state["owner"] for source in state["sources"]),
+                    "busy": state["controller_busy"] or bool(live.take and not owned),
+                    "resume": live.take.id if owned and live.take else None,
+                    "sport": live.take.sport if owned and live.take else None}
+
     def idle_storage(self):
         if self.server.live.take and self.server.live.journal is self.space.journal:
             raise ValueError("请先结束演奏，再备份或还原。")
@@ -525,21 +544,38 @@ class StudioHandler(BaseHTTPRequestHandler):
     def read_rhythms(self, path, params):
         records = self.space.records
         parts = path.split("/")[3:]
+        history = path == "/api/records" or path.startswith("/api/records/")
         if not parts or parts == ["csv"]:
             def query(name, default):
                 return params.get(name, [default])[0]
             today = date.today()
-            sport = query("sport", "jump-rope")
+            sport = query("sport", "any" if history else "jump-rope")
             limit = query("limit", "")
             rows = records.list(sport, query("from", (today - timedelta(days=29)).isoformat()),
                                 query("to", today.isoformat()), int(query("tz", 0)),
-                                min(100, max(1, int(limit))) if limit else None)
+                                min(100, max(1, int(limit))) if limit else None, history=history)
             if parts:
                 return self.send_content(records_csv(rows, sport), "text/csv; charset=utf-8", headers=[
                     ("Content-Disposition", f'attachment; filename="BeatDance-{sport}-records.csv"')])
             return self.send_json(rows)
         key = identity(parts[0])
         if len(parts) == 1:
+            if history:
+                detail = records.detail(key, take_alias=True)
+                take = self.space.journal.take(detail["take_id"]) if detail["take_id"] else None
+                if take:
+                    beats, unknown = active_beats(take)
+                    confirmed = {beat["target_s"] for beat in beats}
+                    gaps = [event["beat"]["target_s"] for event in take["events"]
+                            if event["kind"] == "beat" and event["beat"]["target_s"] not in confirmed]
+                    gaps.extend(event.get("target_s", event["at_s"]) for event in take["events"] if event["kind"] == "missed")
+                    detail["take"] = {"id": take["id"], "status": take["status"], "duration": take["duration"],
+                                      "assessment": take["snapshot"].get("assessment"), "playback": beats,
+                                      "song": detail["sport"] == "running" or bool(detail["guidance"]),
+                                      "gaps": sorted(gaps),
+                                      "unknown": unknown, "guide": take_review(take)}
+                detail["previous"] = records.baseline(detail["id"])["previous"] if detail["sport"] else None
+                return self.send_json(detail)
             return self.send_json(records.detail(key))
         if parts[1:] == ["baseline"]:
             return self.send_json(records.baseline(key))
@@ -671,11 +707,15 @@ class StudioHandler(BaseHTTPRequestHandler):
                                     beat = event["beat"]
                                     visual = {"beat": beat["beat"], "bpm": beat["drum_bpm"],
                                               "brightness": beat["brightness"], "sport": status.get("sport"),
-                                              "cadence": beat.get("step_spm", beat.get("jump_spm"))}
+                                              "cadence": beat.get("step_spm", beat.get("jump_spm")), "seq": event["seq"]}
                         projection_state = "locked" if guide and sounding else status["state"]
                         if guide and not sounding and projection_state == "locked":
                             projection_state = "seeking"
-                        payload = {"version": 1, "state": projection_state, "visual": visual}
+                        payload = {"version": 1, "state": projection_state, "visual": visual, "sport": status.get("sport"),
+                                   "count": status.get("count", 0), "cadence": status.get("cadence"),
+                                   "elapsed": max(0, now - status["started_mono"]) if status.get("started_mono") else 0,
+                                   "reason": guide.get("reason") if guide else status.get("reason"),
+                                   "muted": status.get("muted", False)}
                     else:
                         payload = {"version": 1, "status": status, "events": events, "backlog": first}
                     protocol.send_text(encode(payload).encode("utf-8"))

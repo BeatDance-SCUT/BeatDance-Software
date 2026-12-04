@@ -97,8 +97,8 @@ class Journal:
             if row is None:
                 raise LookupError("找不到现场演奏。")
             snapshot = json.loads(row["snapshot"])
-            if row["status"] == "recording" or not snapshot.get("guidance_version"):
-                raise ValueError("保存节律引导演奏后可填写自评。")
+            if row["status"] == "recording":
+                raise ValueError("保存运动后可填写感受。")
             snapshot["assessment"] = values
             db.execute("UPDATE takes SET snapshot=? WHERE id=?", (encode(snapshot), take_id))
 

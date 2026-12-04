@@ -4,70 +4,65 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>现场演奏 · BeatDance Studio</title>
+  <title>开始运动 · BeatDance Studio</title>
   <link rel="stylesheet" href="/studio.css">
   <link rel="stylesheet" href="/session.css">
   <link rel="stylesheet" href="/motion.css">
+  <link rel="stylesheet" href="/movement.css">
   <script type="module" src="/dist/session.js"></script>
 </head>
 <body class="session-page">
   <a class="skip-link" href="#main">跳到内容</a>
   <header class="mast"><div class="wrap top">
       <a class="brand" href="/" aria-label="BeatDance Studio"><b aria-hidden="true"><i></i><i></i><i></i><i></i></b>BeatDance <em>Studio</em></a>
-      <nav aria-label="工作区"><a href="/">素材编曲</a><a href="/live" aria-current="page">现场演奏</a><a href="/works">作品库</a><a href="/settings">设置</a><a href="/rhythms">节律画像</a><a id="account-link" href="/account">登录</a></nav>
-      <div class="account-actions"><button type="button" id="logout" aria-label="保存草稿并退出" hidden><span class="logout-wide">保存草稿并退出</span><span class="logout-compact" aria-hidden="true">退出</span></button>
+      <nav aria-label="主导航"><a href="/" aria-current="page">开始运动</a><a href="/records">运动记录</a><a href="/rhythms">节律画像</a></nav>
+      <div class="account-actions"><a class="settings-tool" href="/settings" aria-label="设置" title="设置">⚙</a><a class="account-tool" id="account-link" href="/account">登录</a><button type="button" id="logout" aria-label="保存草稿并退出" hidden><span class="logout-wide">保存草稿并退出</span><span class="logout-compact" aria-hidden="true">退出</span></button>
       <button type="button" id="theme" aria-label="暗色主题" aria-pressed="false"><span class="theme-disc" aria-hidden="true"></span><span id="theme-label">亮色</span></button></div>
     </div></header>
-  <main class="wrap" id="main">
-    <section class="heading">
-      <div><span class="folio-mark mark-live" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><h1>现场演奏<span class="brand-dot">.</span></h1><p>选择运动，认领腕带，再开始录制。</p></div>
-      <div class="button-row"><button id="project" type="button" disabled>开启投屏</button><button id="stop-project" type="button" hidden>关闭投屏</button>
-      <button type="button" id="stage-mode">舞台模式</button></div>
-    </section>
-    <div class="session-grid">
-      <section class="stage live-stage" aria-label="演奏舞台">
-        <canvas class="jump-print" id="jump-print" aria-hidden="true"></canvas>
-    <canvas class="jump-print" id="run-print" aria-hidden="true" hidden></canvas>
-        <div class="stage-content" data-idle="true">
-          <div class="badges"><span id="live-connection">正在连接</span><span id="live-state">等待</span></div>
-          <p class="idle-title">等待拍点</p>
-          <output class="live-bpm" id="live-tempo">—</output>
-          <span class="live-unit" id="live-unit">跳/分</span><output id="live-count" class="hint"></output>
-          <div id="beat-lights" class="beat-lights" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-          <div id="tone-display"><label for="live-tone">音色亮度</label>
-          <meter id="live-tone" min="0" max="1" value="0"></meter></div>
-          <div class="guide-meter" id="guide-meter" hidden>
-            <p id="guide-state" role="status">正在听你的节奏</p>
-            <output id="guide-output">—</output><span> BPM · 音乐速度</span>
-            <progress id="guide-progress" aria-label="初始节律的候选间隔" max="9" value="0"></progress>
-          </div>
-        </div>
+  <main class="wrap movement-main" id="main">
+    <div id="home-view">
+      <section class="motion-home-heading" aria-labelledby="home-title">
+        <span class="folio-mark mark-live" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+        <h1 id="home-title" tabindex="-1">开始运动<span class="brand-dot">.</span></h1>
+        <p>选一项运动，按自己的节奏开始。</p>
       </section>
-      <section class="panel session-panel" aria-labelledby="devices-title">
-        <h2 id="devices-title">设备中心</h2>
-        <ol class="device-path" aria-label="腕带连接进度"><li>取得控制</li><li>监听</li><li>认领</li><li>演奏</li></ol>
-        <p id="control-status">正在检查控制权。</p>
-        <button type="button" id="take-control">取得演奏控制</button>
-        <form id="listener-form">
-          <div class="form-row">
-            <label>本机网卡 IPv4 <input id="bind" value="127.0.0.1" required></label>
-            <label>UDP 端口 <input id="port" type="number" value="5005" min="1" max="65535" required></label>
-          </div>
-          <button type="submit" id="listen">开始监听</button>
-        </form>
-        <p class="hint">实物腕带使用电脑的 Wi-Fi IPv4。挥动腕带后从列表认领来源。</p>
-        <label for="sources">在线来源</label><select id="sources"></select>
-        <p id="device-motion">正在等待样本。</p>
-        <div class="button-row"><button type="button" id="claim">认领腕带</button><button type="button" id="audition">试音</button></div>
-      </section>
-    </div>
-    <section class="panel session-panel" aria-labelledby="instrument-title">
-        <h2 id="instrument-title">我的乐器</h2>
-      <div class="form-row">
-        <label>运动项目 <select id="live-sport"><option value="jump-rope">↻ 跳绳</option><option value="running">›› 跑步</option></select></label>
-        <label id="rope-mode-label">跳绳模式 <select id="rope-mode"><option value="personal-guide">个人节律引导</option><option value="motion">自由跟随</option></select></label>
-        <label id="running-style-label" hidden>跑步编曲 <select id="running-style"></select></label>
+      <div class="motion-doors" aria-label="选择运动">
+        <a href="/live?sport=jump-rope" class="motion-door" data-motion-sport="jump-rope">
+          <span class="motion-door-copy"><strong>开始跳绳</strong><span>音乐随你的跳绳节律进入</span></span>
+          <span class="door-print" aria-hidden="true"><i></i><i></i><i></i><b></b></span>
+          <canvas class="door-figure" id="home-rope" aria-hidden="true"></canvas>
+          <span class="door-arrow" aria-hidden="true">↗</span>
+        </a>
+        <a href="/live?sport=running" class="motion-door" data-motion-sport="running">
+          <span class="motion-door-copy"><strong>开始跑步</strong><span>音乐跟随你的步点</span></span>
+          <span class="door-print" aria-hidden="true"><i></i><i></i><i></i><b></b></span>
+          <canvas class="door-figure" id="home-run" aria-hidden="true"></canvas>
+          <span class="door-arrow" aria-hidden="true">↗</span>
+        </a>
       </div>
+      <a class="motion-resume panel" id="home-resume" href="/live" hidden>继续本次运动 <span aria-hidden="true">↗</span></a>
+      <div class="home-lower">
+        <section class="panel session-panel sample-strip" id="sample-strip" aria-labelledby="sample-title" data-playing="false">
+          <div class="sample-print" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></div>
+          <div><h2 id="sample-title">听一段示例</h2><p>合成跳绳 · 听音乐如何跟随动作</p></div>
+          <button id="home-audition" type="button" aria-pressed="false">试听 <span aria-hidden="true">▷</span></button>
+          <audio id="home-audio" preload="none" hidden></audio>
+        </section>
+        <section class="panel session-panel latest-strip" id="home-recent" aria-labelledby="recent-title" hidden>
+          <div><h2 id="recent-title">最近一次运动</h2><p id="recent-detail"></p></div>
+          <a id="recent-link" class="movement-link" href="/records">打开记录 <span aria-hidden="true">↗</span></a>
+        </section>
+      </div>
+      <p id="home-status" class="session-message" role="status"></p>
+    </div>
+    <div id="live-view" hidden>
+      <section class="heading live-heading">
+        <div><a href="/" id="back-home" class="movement-link">← 选运动</a><h1 id="live-title" tabindex="-1">准备跳绳<span class="brand-dot">.</span></h1></div>
+      </section>
+      <p id="live-message" class="session-message" role="status"></p>
+      <div id="preparation" class="prep-layout">
+        <section class="panel session-panel prep-guide" aria-labelledby="prepare-title">
+          <h2 id="prepare-title">先找到自己的节奏</h2>
       <div class="motion-primer" id="motion-primer" data-sport="jump-rope">
         <p id="sport-wear" class="hint"></p>
         <button type="button" id="motion-cue">播放动作示意 <span aria-hidden="true">▷</span></button>
@@ -78,15 +73,49 @@
         </ol>
       </div>
       <button id="run-trial" type="button" hidden>开始试跑</button>
+          <div class="button-row"><a href="/#sample-strip" class="movement-link" id="sample-link">没有腕带？听一段示例 ↗</a></div>
+        </section>
+        <section class="panel session-panel prep-device" aria-labelledby="devices-title">
+          <h2 id="devices-title">准备就绪即可开始</h2>
+          <ol class="device-path" aria-label="开始运动的步骤"><li>连接腕带</li><li>挥腕认领</li><li>启用声音</li></ol>
+          <div class="prep-status"><span class="signal-mark" aria-hidden="true"><i></i><i></i><i></i></span><p id="control-status">正在检查本机连接。</p></div>
+          <div id="device-choice" hidden>
+            <label for="sources">在线腕带</label><select id="sources"></select>
+            <p id="device-motion" class="hint"></p>
+          </div>
+          <div class="button-row">
+            <button type="button" id="take-control" class="primary" disabled>连接腕带</button>
+            <button type="button" id="claim" class="primary" hidden>认领腕带</button>
+            <button type="button" id="start-take" class="primary" hidden>开始跳绳</button>
+            <button type="button" id="audition" hidden>试音</button>
+          </div>
+          <details id="connection-detail">
+            <summary>连接详情</summary>
+            <form id="listener-form">
+              <div class="form-row">
+                <label>本机网卡 IPv4 <input id="bind" value="0.0.0.0" required></label>
+                <label>UDP 端口 <input id="port" type="number" value="5005" min="1" max="65535" required></label>
+              </div>
+              <div class="button-row"><button type="submit" id="listen">应用监听</button><button type="button" id="handoff">交接腕带</button></div>
+            </form>
+            <p class="hint">电脑和腕带接入同一 Wi-Fi。腕带端填写此电脑的 Wi-Fi IPv4。</p>
+          </details>
+        </section>
+        <details class="panel session-panel prep-options" id="sound-options">
+          <summary>声音偏好与佩戴配置</summary>
+          <div class="form-row">
+            <label>运动项目 <select id="live-sport"><option value="jump-rope">跳绳</option><option value="running">跑步</option></select></label>
+            <label id="rope-mode-label">跳绳模式 <select id="rope-mode"><option value="personal-guide">个人节律引导</option><option value="motion">自由跟随</option></select></label>
+            <label id="running-style-label" hidden>跑步声音 <select id="running-style"></select></label>
+          </div>
       <div id="rope-instrument">
       <div class="form-row">
-        <label>演奏者 <select id="profile-select"><option value="">访客</option></select></label>
+        <label>佩戴档案 <select id="profile-select"><option value="">访客</option></select></label>
         <label>鼓组 <select id="preset-select"></select></label>
         <label>灵敏度 <input type="number" id="sensitivity" min=".25" max="3" step=".05" value="1"></label>
       </div>
       <p id="instrument-summary"></p>
       <div class="button-row">
-        <button type="button" id="handoff">交接腕带</button>
         <button type="button" id="tone-light">暗音试听</button>
         <button type="button" id="tone-bright">亮音试听</button>
       </div>
@@ -117,27 +146,45 @@
         <p id="calibration-progress" role="status"></p>
       </details>
     </div>
-    </section>
-    <section class="panel session-panel live-transport" aria-labelledby="take-title">
-      <div>
-        <h2 id="take-title">演奏录制</h2>
-        <p id="take-detail">等待设备认领。</p>
+        </details>
       </div>
-      <div class="button-row">
-        <button type="button" id="start-take" class="primary">开始演奏</button>
-        <button type="button" id="mute-take" aria-pressed="false">静音</button>
-        <button type="button" id="pause-take">暂停</button>
-        <button type="button" id="resync-take">重新找拍</button>
-        <button type="button" id="mark-take">标记此处</button>
-        <button type="button" id="end-take">结束并保存</button>
-      </div>
-    </section>
-    <p id="live-message" class="session-message" role="status"></p>
-    <section class="panel session-panel" aria-labelledby="takes-title">
-      <h2 id="takes-title">现场记录</h2>
-      <div id="take-list"></div>
-      <audio id="take-preview" controls hidden></audio>
-    </section>
+      <section id="active-motion" class="active-motion" hidden>
+        <section class="stage live-stage motion-stage" aria-label="运动中">
+          <canvas class="jump-print" id="jump-print" aria-hidden="true"></canvas>
+          <canvas class="jump-print" id="run-print" aria-hidden="true" hidden></canvas>
+          <div class="stage-content">
+            <p class="sport-chip" id="live-sport-name">跳绳</p>
+            <div class="motion-counter"><span id="live-count">0</span><span id="live-count-unit">次</span></div>
+            <p class="motion-state" id="motion-status" role="status">正在听你的节奏</p>
+            <div class="motion-measures">
+              <span><b id="live-elapsed">0:00</b> 时长</span>
+              <span><b id="live-tempo">—</b> <span id="live-unit">跳/分</span></span>
+            </div>
+            <progress id="guide-progress" aria-label="寻找个人节律的进度" max="9" value="0" hidden></progress>
+            <div id="beat-lights" class="beat-lights" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+          </div>
+        </section>
+        <section class="motion-transport panel" aria-label="运动控制">
+          <div class="button-row">
+            <button type="button" id="enable-resume" class="primary" hidden>启用声音并继续</button>
+            <button type="button" id="mute-take" aria-pressed="false">静音</button>
+            <button type="button" id="pause-take">暂停</button>
+            <button type="button" id="resync-take">重新找拍</button>
+            <button type="button" id="end-take" class="primary">结束</button>
+          </div>
+        </section>
+        <details class="panel session-panel activity-options">
+          <summary>声音、信号与投屏</summary>
+          <div class="activity-readouts">
+            <p id="live-connection">正在连接本机</p><p id="live-state"></p><p id="take-detail"></p>
+            <div id="guide-meter" hidden><b id="guide-output">—</b> BPM · 音乐速度</div>
+            <div id="tone-display"><label for="live-tone">音色亮度</label><meter id="live-tone" min="0" max="1" value="0"></meter></div>
+          </div>
+          <div class="button-row"><button id="project" type="button" disabled>开启投屏</button><button id="stop-project" type="button" hidden>关闭投屏</button>
+            <button id="stage-mode" type="button">全屏</button><button id="mark-take" type="button">标记此处</button></div>
+        </details>
+      </section>
+    </div>
   </main>
 </body>
 </html>

@@ -36,7 +36,7 @@ export async function openSession() {
   if (ended) throw new Error("登录会话已结束。");
 }
 
-const privatePage = ["/live", "/review", "/works", "/rhythms", "/settings"].includes(location.pathname);
+const privatePage = ["/live", "/review", "/works", "/records", "/rhythms", "/settings"].includes(location.pathname);
 export const ready = openSession().then(async () => {
   if (!account && privatePage) {
     sessionChanged("/account?next=" + encodeURIComponent(location.pathname + location.search));

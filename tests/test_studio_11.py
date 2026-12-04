@@ -125,6 +125,18 @@ class Studio11Tests(unittest.TestCase):
         self.assertEqual(len(alice.request("/api/rhythms?sport=jump-rope" + opts)), 2)
         self.assertEqual(len(bob.request("/api/rhythms?sport=running" + opts)), 1)
         self.assertFalse(bob.request("/api/rhythms?sport=jump-rope" + opts))
+        self.assertEqual([row["id"] for row in alice.request("/api/records?" + opts[1:])], [second, akey])
+        self.assertEqual([row["id"] for row in bob.request("/api/records?" + opts[1:])], [bkey])
+        legacy_review = alice.request("/api/records/" + akey)
+        self.assertGreater(legacy_review["metrics"]["count"], 0)
+        self.assertIsNone(legacy_review["take"]["guide"])
+        self.assertTrue(legacy_review["take"]["playback"])
+        self.assertFalse(legacy_review["works"])
+        run_review = bob.request("/api/records/" + bkey)
+        self.assertGreater(run_review["metrics"]["arm_count"], 0)
+        self.assertIsNone(run_review["previous"])
+        bob.request("/api/takes/assessment", {"id": bkey, "comfort": 9})
+        self.assertEqual(bob.request("/api/records/" + bkey)["take"]["assessment"]["comfort"], 9)
         work = alice.request("/api/works/from-take", {"id": second})["id"]
         detail = alice.request("/api/works/" + work)
         duplicate = alice.request("/api/works/duplicate", {"id": work, "revision": detail["revision"], "title": "第二版"})["id"]
@@ -134,11 +146,13 @@ class Studio11Tests(unittest.TestCase):
                                               "revision": detail["revision"], "start": 1, "end": 3})["revision"]
         self.assertEqual(alice.request("/api/works/" + work + "?revision=" + mixed)["record"], second)
         self.assertEqual(len(alice.request("/api/rhythms/" + second)["works"]), 3)
+        self.assertEqual(len(alice.request("/api/records?sport=jump-rope" + opts)), 2)
+        self.assertEqual(len(alice.request("/api/records/" + second)["works"]), 3)
         self.assertEqual(alice.request("/api/rhythms/" + second + "/baseline")["previous"]["id"], akey)
         self.assertEqual(len(alice.request("/api/rhythms?sport=jump-rope" + opts)), 2)
         export = alice.request("/api/works/export", {"id": work, "revision": detail["revision"], "job": uuid4().hex,
                                                     "format": "json"})
-        for path in ("/api/works/" + work, "/api/takes/" + akey, "/api/rhythms/" + akey + "/raw",
+        for path in ("/api/works/" + work, "/api/takes/" + akey, "/api/records/" + akey, "/api/rhythms/" + akey + "/raw",
                      "/api/exports/" + export["id"]):
             with self.assertRaises(HTTPError) as private:
                 bob.request(path)
@@ -160,6 +174,13 @@ class Studio11Tests(unittest.TestCase):
         self.assertEqual(len(remapped), 1)
         self.assertNotEqual(remapped[0]["id"], bkey)
         self.assertEqual(len(alice.request("/api/rhythms/" + remapped[0]["id"])["works"]), 1)
+        # Raw histories have a record and cadence without a take or authored music.
+        raw = (admin.recordings / admin.journal.take(second)["capture"] / "imu_raw.csv").read_bytes()
+        historical = admin.records.import_csv(raw + b"\n", "jump-rope", "2026-10-16T00:00:00+00:00")["id"]
+        raw_review = alice.request("/api/records/" + historical)
+        self.assertIsNone(raw_review.get("take"))
+        self.assertGreater(raw_review["metrics"]["count"], 0)
+        self.assertFalse(raw_review["works"])
         alice.request("/api/rhythms/delete", {"id": akey})
         self.assertEqual(len(alice.request("/api/rhythms?sport=jump-rope" + opts)), 1)
         self.assertNotIn(akey, alice.request("/api/rhythms/csv?sport=jump-rope" + opts, binary=True).decode())

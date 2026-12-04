@@ -8,18 +8,19 @@
   <link rel="stylesheet" href="/studio.css">
   <link rel="stylesheet" href="/session.css">
   <link rel="stylesheet" href="/motion.css">
+  <link rel="stylesheet" href="/movement.css">
   <script type="module" src="/dist/works.js"></script>
 </head>
 <body class="session-page">
   <a class="skip-link" href="#main">跳到内容</a>
   <header class="mast"><div class="wrap top">
       <a class="brand" href="/" aria-label="BeatDance Studio"><b aria-hidden="true"><i></i><i></i><i></i><i></i></b>BeatDance <em>Studio</em></a>
-      <nav aria-label="工作区"><a href="/">素材编曲</a><a href="/live">现场演奏</a><a href="/works" aria-current="page">作品库</a><a href="/settings">设置</a><a href="/rhythms">节律画像</a><a id="account-link" href="/account">登录</a></nav>
-      <div class="account-actions"><button type="button" id="logout" aria-label="保存草稿并退出" hidden><span class="logout-wide">保存草稿并退出</span><span class="logout-compact" aria-hidden="true">退出</span></button>
+      <nav aria-label="主导航"><a href="/">开始运动</a><a href="/records">运动记录</a><a href="/rhythms">节律画像</a></nav>
+      <div class="account-actions"><a class="settings-tool" href="/settings" aria-label="设置" title="设置">⚙</a><a class="account-tool" id="account-link" href="/account">登录</a><button type="button" id="logout" aria-label="保存草稿并退出" hidden><span class="logout-wide">保存草稿并退出</span><span class="logout-compact" aria-hidden="true">退出</span></button>
       <button type="button" id="theme" aria-label="暗色主题" aria-pressed="false"><span class="theme-disc" aria-hidden="true"></span><span id="theme-label">亮色</span></button></div>
     </div></header>
   <main class="wrap" id="main">
-    <section class="heading"><div><span class="folio-mark mark-works" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><h1>作品库<span class="brand-dot">.</span></h1><p>从演奏里选一段，听它的速度和音色，再另存一个版本。</p></div></section>
+    <section class="heading"><div><span class="folio-mark mark-works" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><h1>我的音乐<span class="brand-dot">.</span></h1><p>回听、编辑和导出从运动中生成的音乐。</p></div><a href="/studio" class="movement-link">打开音乐工作室 ↗</a></section>
     <p id="work-status" class="session-message" role="status"></p>
     <div class="library-grid">
       <aside class="panel session-panel" aria-labelledby="catalog-title">
@@ -33,12 +34,12 @@
       </aside>
       <section id="library-welcome" class="library-welcome" hidden>
         <div class="record-stack" aria-hidden="true"><i></i><i></i><b></b></div>
-        <div><h2>把第一段节奏收入作品库</h2><p>打开编曲台，试听一段素材，再将它保存到这里。</p><a class="action-link" href="/">去素材编曲台 <span aria-hidden="true">↗</span></a></div>
+        <div><h2>把第一段节奏收入我的音乐</h2><p>从一次运动带回音乐，或在工作室试听素材。</p><a class="action-link" href="/studio">打开音乐工作室 <span aria-hidden="true">↗</span></a></div>
       </section>
       <div id="editor" hidden>
         <section class="panel session-panel" aria-labelledby="work-title">
           <div class="record-heading"><canvas id="record-cover" width="192" height="192" aria-hidden="true"></canvas>
-            <div><h2 id="work-title"></h2><p id="work-meta"></p><a id="linked-record" hidden>查看原运动记录</a></div></div>
+            <div><h2 id="work-title"></h2><p id="work-meta"></p><a id="linked-record" hidden>返回这次运动</a></div></div>
           <div class="form-row">
             <label>版本 <select id="revision"></select></label>
             <label>作品名称 <input id="work-name" maxlength="100" required></label>

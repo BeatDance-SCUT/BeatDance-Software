@@ -1,5 +1,5 @@
 import {sports, sportName, type Sport} from "./sport.js";
-import {account, ready, request} from "./local.js";
+import {account, ready, request, sessionChanged} from "./local.js";
 import {createLightField} from "./cover.js";
 import {drumOnset, MIN_PITCH_DURATION, pitchTiming, renderWav, type Beat, type Cue} from "./audio.js";
 import {compareTiming, readMarks, type Marks, type TimingReport} from "./timing.js";
@@ -545,8 +545,21 @@ async function initialize() {
     }));
     materialSelect.disabled = false;
     const requested = new URLSearchParams(location.search).get("material");
-    if (requested && data.available.some(item => item.id === requested && item.mode)) materialSelect.value = requested;
+    if (requested) {
+      if (!data.available.some(item => item.id === requested && item.mode)) {
+        if (!account) {
+          sessionChanged("/account?next=" + encodeURIComponent(location.pathname + location.search));
+          return;
+        }
+        throw new Error("此账户无法打开该素材，或此素材的运动类型尚待确认。");
+      }
+      materialSelect.value = requested;
+    }
     updateAlgorithmChoices();
+    const requestedAlgorithm = new URLSearchParams(location.search).get("algorithm");
+    if (requestedAlgorithm && [...algorithmSelect.options].some(option => option.value === requestedAlgorithm)) {
+      algorithmSelect.value = requestedAlgorithm;
+    }
     if (data.skipped.length) {
       element("skips").hidden = false;
       element("skip-heading").textContent = "查看跳过的 " + data.skipped.length + " 个记录";
@@ -625,17 +638,8 @@ saveWork.addEventListener("click", async () => {
   }
 });
 
-void ready.then(async () => {
+void ready.then(() => {
   saveWork.title = account ? "" : "登录后可保存作品";
-  if (!account) return;
-  element("motion-home").hidden = false;
-  for (const sport of Object.keys(sports) as Sport[]) {
-    const recent = await request<{day: string; frequency: number | null}[]>("/api/rhythms?sport=" + sport
-      + "&from=1970-01-01&tz=" + -new Date().getTimezoneOffset() + "&limit=1");
-    const record = recent[0];
-    element("recent-" + sport).textContent = record ? "最近 " + record.day
-      + (record.frequency == null ? "" : " · " + Math.round(record.frequency) + " " + sports[sport].unit) : "还没有记录";
-  }
 }).catch(() => {});
 window.addEventListener("studio-session-ended", () => {
   compositionRequest++;

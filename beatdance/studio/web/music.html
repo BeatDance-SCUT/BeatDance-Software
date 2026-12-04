@@ -4,38 +4,27 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <title>BeatDance Studio · 运动编曲台</title>
+    <title>BeatDance Studio · 音乐工作室</title>
     <link rel="stylesheet" href="/studio.css" />
     <link rel="stylesheet" href="/session.css" />
     <link rel="stylesheet" href="/motion.css">
+  <link rel="stylesheet" href="/movement.css">
   <script type="module" src="/dist/studio.js"></script>
   </head>
   <body>
     <a class="skip-link" href="#main">跳到内容</a>
     <header class="mast"><div class="wrap top">
       <a class="brand" href="/" aria-label="BeatDance Studio"><b aria-hidden="true"><i></i><i></i><i></i><i></i></b>BeatDance <em>Studio</em></a>
-      <nav aria-label="工作区"><a href="/" aria-current="page">素材编曲</a><a href="/live">现场演奏</a><a href="/works">作品库</a><a href="/settings">设置</a><a href="/rhythms">节律画像</a><a id="account-link" href="/account">登录</a></nav>
-      <div class="account-actions"><button type="button" id="logout" aria-label="保存草稿并退出" hidden><span class="logout-wide">保存草稿并退出</span><span class="logout-compact" aria-hidden="true">退出</span></button>
+      <nav aria-label="主导航"><a href="/">开始运动</a><a href="/records">运动记录</a><a href="/rhythms">节律画像</a></nav>
+      <div class="account-actions"><a class="settings-tool" href="/settings" aria-label="设置" title="设置">⚙</a><a class="account-tool" id="account-link" href="/account">登录</a><button type="button" id="logout" aria-label="保存草稿并退出" hidden><span class="logout-wide">保存草稿并退出</span><span class="logout-compact" aria-hidden="true">退出</span></button>
       <button type="button" id="theme" aria-label="暗色主题" aria-pressed="false"><span class="theme-disc" aria-hidden="true"></span><span id="theme-label">亮色</span></button></div>
     </div></header>
     <main class="wrap" id="main">
-      <section id="motion-home" class="motion-home" aria-label="开始运动" hidden>
-        <a class="panel motion-entry" href="/live?sport=jump-rope" data-sport="jump-rope">
-          <span class="entry-text"><strong>开始跳绳</strong><span>个人节律引导</span><small id="recent-jump-rope"></small></span>
-          <span class="entry-art rope-art" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></span>
-          <span class="entry-arrow" aria-hidden="true">↗</span>
-        </a>
-        <a class="panel motion-entry" href="/live?sport=running" data-sport="running">
-          <span class="entry-text"><strong>开始跑步</strong><small id="recent-running"></small></span>
-          <span class="entry-art stride-art" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></span>
-          <span class="entry-arrow" aria-hidden="true">↗</span>
-        </a>
-      </section>
       <section class="heading">
         <div>
-          <span class="folio-mark mark-index" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><h1>运动编曲台<span class="brand-dot">.</span></h1>
-          <p>用跳绳或跑步记录生成节奏，试听不同编曲。</p>
-          <p><a href="/?material=demo-guidance">试听示范 · 找回下一拍 ↗</a></p>
+          <span class="folio-mark mark-index" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><h1>音乐工作室<span class="brand-dot">.</span></h1>
+          <p>用跳绳或跑步记录生成节奏，试听不同编曲。</p><p><a href="/works">我的音乐 ↗</a></p>
+          <p><a href="/studio?material=demo-guidance">试听示范 · 找回下一拍 ↗</a></p>
         </div>
         <div class="composition-controls">
           <div class="composition-control">
