@@ -49,6 +49,7 @@ ASSETS = {
     "/live": ("live.html", "text/html; charset=utf-8"),
     "/studio.css": ("studio.css", "text/css; charset=utf-8"),
     "/session.css": ("session.css", "text/css; charset=utf-8"),
+    "/motion.css": ("motion.css", "text/css; charset=utf-8"),
 }
 for module in ("studio", "cover", "audio", "timing", "session", "local", "instrument", "works", "analysis", "settings", "stage", "account", "rhythms", "sport"):
     ASSETS[f"/dist/{module}.js"] = (f"dist/{module}.js", "text/javascript; charset=utf-8")

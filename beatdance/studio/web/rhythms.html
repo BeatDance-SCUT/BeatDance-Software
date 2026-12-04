@@ -6,30 +6,59 @@
   <title>我的节律画像 · BeatDance Studio</title>
   <link rel="stylesheet" href="/studio.css">
   <link rel="stylesheet" href="/session.css">
+  <link rel="stylesheet" href="/motion.css">
   <script type="module" src="/dist/rhythms.js"></script>
 </head>
-<body>
+<body class="session-page portrait-page">
   <a class="skip-link" href="#main">跳到内容</a>
   <header class="mast"><div class="wrap top">
     <a class="brand" href="/"><b aria-hidden="true"><i></i><i></i><i></i><i></i></b>BeatDance <em>Studio</em></a>
     <nav aria-label="工作区"><a href="/">素材编曲</a><a href="/live">现场演奏</a><a href="/works">作品库</a><a href="/settings">设置</a><a href="/rhythms" aria-current="page">节律画像</a><a id="account-link" href="/account">登录</a></nav>
-    <div class="account-actions"><button id="logout" type="button" hidden>保存草稿并退出</button>
+    <div class="account-actions"><button id="logout" type="button" aria-label="保存草稿并退出" hidden><span class="logout-wide">保存草稿并退出</span><span class="logout-compact" aria-hidden="true">退出</span></button>
     <button id="theme" type="button" aria-pressed="false"><span class="theme-disc" aria-hidden="true"></span><span id="theme-label">亮色</span></button></div>
   </div></header>
   <main class="wrap" id="main">
-    <section class="heading">
-      <div><h1>我的节律画像<span class="brand-dot">.</span></h1><p>从确认动作回看频率、有效时长和间隔波动。</p></div>
-      <a class="action-link" href="/live" id="new-motion">开始运动</a>
+    <section class="portrait-hero" id="portrait-hero" data-sport="jump-rope" aria-labelledby="portrait-title">
+      <div class="portrait-copy">
+        <span class="folio-mark mark-rhythm" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+        <h1 id="portrait-title">我的节律画像<span class="brand-dot">.</span></h1>
+        <p>查看每次运动的节奏，对照自己过去的表现。</p>
+        <a class="action-link" href="/live" id="new-motion">开始运动</a>
+      </div>
+      <div class="portrait-print" aria-hidden="true">
+        <div class="portrait-orbits"><i></i><i></i><i></i><i></i></div>
+        <div class="portrait-bands"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        <b class="portrait-pin"></b>
+      </div>
     </section>
     <section class="panel rhythm-filters" aria-label="筛选运动记录">
-      <form id="rhythm-filter" class="form-row">
-        <label>运动 <select id="rhythm-sport"><option value="jump-rope">↻ 跳绳</option><option value="running">›› 跑步</option><option value="all">全部运动</option><option value="unclassified">待分类</option></select></label>
-        <label>时间 <select id="rhythm-range"><option value="7">近 7 天</option><option value="30" selected>近 30 天</option><option value="custom">自定义</option></select></label>
-        <label>从 <input id="rhythm-from" type="date" required></label>
-        <label>到 <input id="rhythm-to" type="date" required></label>
-        <button type="submit">应用筛选</button><button id="rhythm-export" type="button">下载筛选 CSV</button>
+      <form id="rhythm-filter">
+        <div class="rhythm-filter-top">
+          <select id="rhythm-sport" aria-label="运动项目" hidden><option value="jump-rope">跳绳</option><option value="running">跑步</option><option value="all">全部运动</option><option value="unclassified">待分类</option></select>
+          <div class="segmented sport-tabs" role="group" aria-label="运动项目">
+            <button type="button" data-filter-sport="jump-rope" aria-pressed="true">跳绳</button>
+            <button type="button" data-filter-sport="running" aria-pressed="false">跑步</button>
+            <button type="button" data-filter-sport="all" aria-pressed="false">全部</button>
+            <button type="button" data-filter-sport="unclassified" aria-pressed="false">待分类</button>
+          </div>
+          <select id="rhythm-range" aria-label="时间范围" hidden><option value="7">近 7 天</option><option value="30" selected>近 30 天</option><option value="custom">自定义</option></select>
+          <div class="segmented period-tabs" role="group" aria-label="时间范围">
+            <button type="button" data-filter-range="7" aria-pressed="false">近 7 天</button>
+            <button type="button" data-filter-range="30" aria-pressed="true">近 30 天</button>
+            <button type="button" data-filter-range="custom" aria-pressed="false">自定义</button>
+          </div>
+        </div>
+        <div class="form-row rhythm-dates" id="rhythm-dates" hidden>
+          <label>从 <input id="rhythm-from" type="date" required></label>
+          <label>到 <input id="rhythm-to" type="date" required></label>
+          <button type="submit">应用筛选</button>
+        </div>
+        <div class="rhythm-filter-foot">
+          <output id="rhythm-date-caption" for="rhythm-from rhythm-to"></output>
+          <button id="rhythm-export" type="button">下载筛选 CSV <span aria-hidden="true">↓</span></button>
+        </div>
       </form>
-      <details>
+      <details class="rhythm-import">
         <summary>导入原始运动 CSV</summary>
         <form class="form-row" id="rhythm-import">
           <label>运动 <select id="import-sport"><option value="jump-rope">跳绳</option><option value="running">跑步</option></select></label>
@@ -42,14 +71,22 @@
     </section>
     <p id="rhythm-status" class="session-message" role="status"></p>
     <section class="rhythm-summary" id="rhythm-summary" aria-label="时段摘要"></section>
-    <section class="panel rhythm-panel" id="trend-panel">
+    <section class="panel portrait-empty" id="portrait-empty" hidden>
+      <div class="empty-print" aria-hidden="true"><i></i><i></i><i></i><b></b></div>
+      <div><h2>这段时间没有运动记录</h2><p>可以扩大日期范围，或录制一次运动。</p></div>
+      <button id="widen-range" type="button">查看近 30 天</button>
+    </section>
+    <section class="panel rhythm-panel" id="trend-panel" hidden>
       <div class="rhythm-heading"><h2>运动趋势</h2>
         <label>纵轴 <select id="trend-metric"><option value="frequency">典型频率</option><option value="variation">间隔波动率</option></select></label>
       </div>
-      <canvas id="rhythm-trend" class="rhythm-chart" aria-hidden="true"></canvas>
-      <p class="hint">点选一次记录，或拖选包含两次运动的日期区间。也可用下表选择。</p>
+      <div class="chart-frame">
+        <canvas id="rhythm-trend" class="rhythm-chart" tabindex="0" aria-label="运动趋势，可用方向键切换记录，回车打开" aria-describedby="trend-help"></canvas>
+        <output class="chart-flag" id="trend-flag" hidden></output>
+      </div>
+      <p class="hint chart-help" id="trend-help"><span aria-hidden="true">↔</span> 点选查看记录 · 拖动日期区间发起对比</p>
     </section>
-    <section class="panel rhythm-panel">
+    <section class="panel rhythm-panel" id="records-panel">
       <h2>运动记录</h2>
       <div class="rhythm-table" id="record-table"></div>
     </section>
@@ -66,6 +103,7 @@
         <p id="motion-run-info"></p>
         <h3>分段时间线</h3>
         <div id="motion-timeline" class="motion-timeline"></div>
+        <div class="timeline-key" aria-hidden="true"><span>有效运动</span><span>主动暂停</span><span>设备断流</span><span>证据不足</span></div>
         <p id="segment-detail" role="status"></p>
         <details><summary>区间表与原始数据</summary>
           <div id="motion-segments" class="rhythm-table"></div>
@@ -83,11 +121,15 @@
         </div>
       </div>
       <p id="comparison-delta"></p>
+      <dl id="compare-readouts" class="compare-readouts"></dl>
       <div class="form-row">
         <label>波动率按相近速度比较 <select id="compare-speed"><option value="auto">两次重叠的速度区间</option><option value="all">全部有效间隔</option><option value="segment">所选时间段</option></select></label>
       </div>
       <div class="rhythm-compare">
-        <div><canvas id="comparison-chart" class="rhythm-chart" aria-hidden="true"></canvas><div id="comparison-legend" class="form-row"></div>
+        <div><div class="chart-frame">
+          <canvas id="comparison-chart" class="rhythm-chart" aria-hidden="true"></canvas>
+          <output class="chart-flag" id="comparison-flag" hidden></output>
+        </div><div id="comparison-legend" class="form-row"></div>
           <div id="comparison-link"></div></div>
         <aside id="baseline-note"></aside>
       </div>

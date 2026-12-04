@@ -254,8 +254,45 @@ function stroke(ctx: CanvasRenderingContext2D, color: string, weight: number, po
   ctx.stroke();
 }
 
-/** One jump per incoming beat. Repeated status packets leave the pose alone. */
-export function jumpPrint(canvas: HTMLCanvasElement) {
+function stride(ctx: CanvasRenderingContext2D, phase: number, rest: boolean,
+                palette: {ink: string; rope: string; hot: string; paper: string; grid: string}) {
+  const {ink, rope, hot, paper, grid} = palette;
+  const swing = Math.cos(phase * Math.PI);
+  const rise = rest ? 0 : Math.abs(Math.sin(phase * Math.PI)) * 9;
+  const hip = [183, 136 - rise], shoulder = [208, 92 - rise];
+  const rail = 213;
+  for (const y of [rail, rail + 10, rail + 19]) stroke(ctx, grid, 1, [[30, y], [338, y]]);
+  for (let i = 0; i < 6; i++) {
+    const x = 50 + 43 * i;
+    stroke(ctx, grid, 1, [[x, rail + 19], [x + 20, rail]]);
+  }
+  const limb = (sign: number, back: boolean) => {
+    const direction = swing * sign;
+    const lifted = Math.max(0, -direction);
+    const knee = [hip[0] + 10 + 28 * direction, hip[1] + 33 - 10 * Math.max(0, direction)];
+    const foot = [hip[0] + 46 * direction - 12 * lifted, rail - 6 - (rest ? 0 : 25 * lifted + rise / 2)];
+    const elbow = [shoulder[0] - 15 + direction * -24, shoulder[1] + 29];
+    const hand = [elbow[0] + 30, elbow[1] - 17 + 9 * direction];
+    const color = back ? rope : ink;
+    stroke(ctx, color, 12, [hip, knee, foot]);
+    stroke(ctx, back ? rope : hot, 7, [foot, [foot[0] + 16, foot[1]]]);
+    stroke(ctx, color, 8, [shoulder, elbow, hand]);
+    disc(ctx, hand[0], hand[1], 4, back ? rope : hot);
+    if (!rest && Math.abs(direction) > .8 && direction > 0) {
+      stroke(ctx, hot, 2, [[foot[0] - 12, rail - 4], [foot[0] - 17, rail - 11]]);
+      stroke(ctx, hot, 2, [[foot[0] + 21, rail - 4], [foot[0] + 26, rail - 12]]);
+    }
+  };
+  limb(-1, true);
+  stroke(ctx, hot, 25, [hip, shoulder]);
+  stroke(ctx, paper, 2, [[hip[0] + 6, hip[1] - 9], [shoulder[0] + 3, shoulder[1] + 8]]);
+  limb(1, false);
+  disc(ctx, shoulder[0] + 14, shoulder[1] - 26, 14, ink);
+  stroke(ctx, paper, 3, [[shoulder[0] + 9, shoulder[1] - 29], [shoulder[0] + 24, shoulder[1] - 32]]);
+}
+
+/** One pose cycle per beat. Repeated status packets leave the pose alone. */
+export function jumpPrint(canvas: HTMLCanvasElement, running = false) {
   const ctx = canvas.getContext("2d")!;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   let beat: number | undefined;
@@ -295,29 +332,34 @@ export function jumpPrint(canvas: HTMLCanvasElement) {
       stroke(ctx, grid, 1, [[x - 4,y],[x + 4,y]]);
       stroke(ctx, grid, 1, [[x,y - 4],[x,y + 4]]);
     }
-    const dy = lift * 32;
-    const x = 182, y = 118 - dy;
-    // The rope passes above the head, then beneath the feet during the jump.
-    const sweep = jumping ? -Math.cos(elapsed * TAU) : -1;
-    ctx.beginPath();
-    ctx.moveTo(130, y + 16);
-    ctx.bezierCurveTo(62, y + 16 + 142 * sweep, 285, y + 16 + 142 * sweep, 242, y + 10);
-    ctx.strokeStyle = rope;
-    ctx.lineWidth = 4 + (beat === undefined ? 0 : tone * 2);
-    ctx.stroke();
-    ctx.fillStyle = grid;
-    ctx.beginPath();
-    ctx.ellipse(188, 205, 39 - lift * 12, 3, 0, 0, TAU);
-    ctx.fill();
-    stroke(ctx, ink, 13, [[x-1,y+21],[x-14,y+50],[x+2+lift*8,y+79-lift*10]]);
-    stroke(ctx, ink, 9, [[x+2+lift*8,y+79-lift*10],[x+15+lift*8,y+79-lift*10]]);
-    stroke(ctx, ink, 13, [[x+11,y+19],[x+29,y+44],[x+19-lift*8,y+72-lift*13]]);
-    stroke(ctx, ink, 9, [[x+19-lift*8,y+72-lift*13],[x+32-lift*8,y+72-lift*13]]);
-    stroke(ctx, ink, 10, [[x-3,y-19],[x-25,y+11],[131,y+16]]);
-    stroke(ctx, ink, 10, [[x+10,y-16],[x+35,y+11],[241,y+10]]);
-    stroke(ctx, hot, 29, [[x+3,y-18],[x+4,y+15]]);
-    disc(ctx, x+7,y-47,14,ink);
-    stroke(ctx, paper, 3, [[x-4,y-50],[x+18,y-54]]);
+    if (running) {
+      const phase = beat === undefined ? .3 : (beat - 1) + (jumping ? elapsed : 0);
+      stride(ctx, phase, !jumping, palette);
+    } else {
+      const dy = lift * 32;
+      const x = 182, y = 118 - dy;
+      // The rope passes above the head, then beneath the feet during the jump.
+      const sweep = jumping ? -Math.cos(elapsed * TAU) : -1;
+      ctx.beginPath();
+      ctx.moveTo(130, y + 16);
+      ctx.bezierCurveTo(62, y + 16 + 142 * sweep, 285, y + 16 + 142 * sweep, 242, y + 10);
+      ctx.strokeStyle = rope;
+      ctx.lineWidth = 4 + (beat === undefined ? 0 : tone * 2);
+      ctx.stroke();
+      ctx.fillStyle = grid;
+      ctx.beginPath();
+      ctx.ellipse(188, 205, 39 - lift * 12, 3, 0, 0, TAU);
+      ctx.fill();
+      stroke(ctx, ink, 13, [[x-1,y+21],[x-14,y+50],[x+2+lift*8,y+79-lift*10]]);
+      stroke(ctx, ink, 9, [[x+2+lift*8,y+79-lift*10],[x+15+lift*8,y+79-lift*10]]);
+      stroke(ctx, ink, 13, [[x+11,y+19],[x+29,y+44],[x+19-lift*8,y+72-lift*13]]);
+      stroke(ctx, ink, 9, [[x+19-lift*8,y+72-lift*13],[x+32-lift*8,y+72-lift*13]]);
+      stroke(ctx, ink, 10, [[x-3,y-19],[x-25,y+11],[131,y+16]]);
+      stroke(ctx, ink, 10, [[x+10,y-16],[x+35,y+11],[241,y+10]]);
+      stroke(ctx, hot, 29, [[x+3,y-18],[x+4,y+15]]);
+      disc(ctx, x+7,y-47,14,ink);
+      stroke(ctx, paper, 3, [[x-4,y-50],[x+18,y-54]]);
+    }
     for (let i = 0; i < 4; i++) {
       const cx = 144 + 29 * i;
       ctx.fillStyle = beat === i + 1 && lamps ? hot : grid;

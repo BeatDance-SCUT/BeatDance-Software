@@ -7,6 +7,7 @@
   <title>现场演奏 · BeatDance Studio</title>
   <link rel="stylesheet" href="/studio.css">
   <link rel="stylesheet" href="/session.css">
+  <link rel="stylesheet" href="/motion.css">
   <script type="module" src="/dist/session.js"></script>
 </head>
 <body class="session-page">
@@ -14,7 +15,7 @@
   <header class="mast"><div class="wrap top">
       <a class="brand" href="/" aria-label="BeatDance Studio"><b aria-hidden="true"><i></i><i></i><i></i><i></i></b>BeatDance <em>Studio</em></a>
       <nav aria-label="工作区"><a href="/">素材编曲</a><a href="/live" aria-current="page">现场演奏</a><a href="/works">作品库</a><a href="/settings">设置</a><a href="/rhythms">节律画像</a><a id="account-link" href="/account">登录</a></nav>
-      <div class="account-actions"><button type="button" id="logout" hidden>保存草稿并退出</button>
+      <div class="account-actions"><button type="button" id="logout" aria-label="保存草稿并退出" hidden><span class="logout-wide">保存草稿并退出</span><span class="logout-compact" aria-hidden="true">退出</span></button>
       <button type="button" id="theme" aria-label="暗色主题" aria-pressed="false"><span class="theme-disc" aria-hidden="true"></span><span id="theme-label">亮色</span></button></div>
     </div></header>
   <main class="wrap" id="main">
@@ -26,6 +27,7 @@
     <div class="session-grid">
       <section class="stage live-stage" aria-label="演奏舞台">
         <canvas class="jump-print" id="jump-print" aria-hidden="true"></canvas>
+    <canvas class="jump-print" id="run-print" aria-hidden="true" hidden></canvas>
         <div class="stage-content" data-idle="true">
           <div class="badges"><span id="live-connection">正在连接</span><span id="live-state">等待</span></div>
           <p class="idle-title">等待拍点</p>
@@ -60,7 +62,15 @@
         <label>运动项目 <select id="live-sport"><option value="jump-rope">↻ 跳绳</option><option value="running">›› 跑步</option></select></label>
         <label id="running-style-label" hidden>跑步编曲 <select id="running-style"></select></label>
       </div>
-      <p id="sport-wear" class="hint"></p>
+      <div class="motion-primer" id="motion-primer" data-sport="jump-rope">
+        <p id="sport-wear" class="hint"></p>
+        <button type="button" id="motion-cue">播放动作示意 <span aria-hidden="true">▷</span></button>
+        <ol class="primer-steps">
+          <li><span class="primer-art primer-wrist" aria-hidden="true"><i></i><b></b></span><span id="primer-wear">戴好腕带</span></li>
+          <li><span class="primer-art primer-impact" aria-hidden="true"><i></i><b></b></span><span id="primer-impact">确认跳跃</span></li>
+          <li><span class="primer-art primer-beat" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span>进入拍点</span></li>
+        </ol>
+      </div>
       <button id="run-trial" type="button" hidden>开始试跑</button>
       <div id="rope-instrument">
       <div class="form-row">

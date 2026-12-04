@@ -7,11 +7,13 @@
   <title>只读投屏 · BeatDance Studio</title>
   <link rel="stylesheet" href="/studio.css">
   <link rel="stylesheet" href="/session.css">
+  <link rel="stylesheet" href="/motion.css">
   <script type="module" src="/dist/stage.js"></script>
 </head>
 <body class="session-page projection">
   <main class="stage live-stage">
     <canvas class="jump-print" id="jump-print" aria-hidden="true"></canvas>
+    <canvas class="jump-print" id="run-print" aria-hidden="true" hidden></canvas>
     <div class="stage-content" data-idle="true">
       <h1 class="brand">BeatDance <em>Studio</em></h1>
       <div class="badges"><span id="stage-state">正在连接</span></div>

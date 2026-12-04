@@ -65,10 +65,13 @@ test("Studio desktop browser: offline edit, live recording, read-only stage, and
   const source = await udpMotion();
   async function register(page, name) {
     await page.goto(base + "/account");
-    await page.locator("#operation").selectOption("register");
+    await page.locator('[data-action="register"]').click();
     await page.locator("#login").fill(name);
     await page.locator("#password").fill("browser-test-password");
-    await page.locator("#credentials button").click();
+    await page.locator("#password-toggle").click();
+    assert.equal(await page.locator("#password").getAttribute("type"), "text");
+    await page.locator("#password-toggle").click();
+    await page.locator("#account-submit").click();
     await page.locator("#recovery-value").waitFor({state: "visible"});
     await page.locator("#after-account").click();
     await page.waitForURL(base + "/");
@@ -95,6 +98,12 @@ test("Studio desktop browser: offline edit, live recording, read-only stage, and
       await page.goto(base + route);
       await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, chosenTheme);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), route);
+      if (route !== "/stage") {
+        await page.locator("#logout").waitFor();
+        const brand = await page.locator(".top .brand").boundingBox();
+        const actions = await page.locator(".account-actions").boundingBox();
+        assert.ok(brand.x + brand.width <= actions.x, "mobile header " + route);
+      }
     }
     await page.setViewportSize({width: 1360, height: 880});
     await page.locator("#save-work").click();
@@ -166,12 +175,18 @@ test("Studio desktop browser: offline edit, live recording, read-only stage, and
     await page.locator("#linked-record").click();
     await waitText(page, "#record-title", "跳绳");
     await page.locator("#rhythm-summary").getByText("运动次数").waitFor();
+    await page.locator("#rhythm-trend").focus();
+    await page.keyboard.press("ArrowLeft");
+    assert.ok(await page.locator("#trend-flag").isVisible());
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#trend-flag").isVisible(), false);
     const portraitCsv = await checkDownload("#rhythm-export", ".csv", "\ufeff");
     assert.ok(portraitCsv.toString().includes(privateRecord));
-    await page.locator("#rhythm-sport").selectOption("running");
+    await page.locator('[data-filter-sport="running"]').click();
     await waitText(page, "#rhythm-status", "没有符合条件");
+    assert.ok(await page.locator("#portrait-empty").isVisible());
     assert.equal(await page.locator("#record-detail").isVisible(), false);
-    await page.locator("#rhythm-sport").selectOption("jump-rope");
+    await page.locator('[data-filter-sport="jump-rope"]').click();
     await page.locator("#record-table button").first().click();
     await waitText(page, "#record-title", "跳绳");
     page.once("dialog", dialog => dialog.accept());
@@ -199,6 +214,9 @@ test("Studio desktop browser: offline edit, live recording, read-only stage, and
     source.running();
     await secondPage.goto(base + "/live?sport=running");
     await waitText(secondPage, "#live-connection", "本机已连接");
+    assert.ok(await secondPage.locator("#run-print").isVisible());
+    await secondPage.locator("#motion-cue").click();
+    await secondPage.waitForFunction(() => document.querySelector("#motion-primer").dataset.cue === "play");
     await secondPage.locator("#take-control").click();
     await waitText(secondPage, "#control-status", "本页可演奏");
     await secondPage.locator("#port").fill(String(source.port));

@@ -30,6 +30,10 @@ const input = (id: string) => element<HTMLInputElement>(id);
 const select = (id: string) => element<HTMLSelectElement>(id);
 const filter = select("rhythm-sport");
 const from = input("rhythm-from"), to = input("rhythm-to");
+const range = select("rhythm-range");
+const filters = element<HTMLFormElement>("rhythm-filter");
+const sportTabs = [...document.querySelectorAll<HTMLButtonElement>("[data-filter-sport]")];
+const rangeTabs = [...document.querySelectorAll<HTMLButtonElement>("[data-filter-range]")];
 const metric = select("trend-metric");
 const trend = element<HTMLCanvasElement>("rhythm-trend");
 const comparison = element<HTMLCanvasElement>("comparison-chart");
@@ -42,8 +46,13 @@ let applied = "", queryNumber = 0, selectionNumber = 0, compareNumber = 0;
 let trendWindow: [number, number] = [0, 1];
 let selected: [number, number] | undefined;
 let dragStart: number | undefined;
+let brushEnd: number | undefined;
+let focusedRecord: Row | undefined;
 
-const report = (error: unknown) => {status.textContent = error instanceof Error ? error.message : String(error);};
+const report = (error: unknown) => {
+  status.classList.remove("portrait-announcement");
+  status.textContent = error instanceof Error ? error.message : String(error);
+};
 const shown = (n: number | null | undefined, digits = 1) => n == null ? "—" : n.toFixed(digits);
 const signed = (n: number | null) => n == null ? "—" : (n > 0 ? "+" : "") + shown(n);
 function middle(values: number[]) {
@@ -60,12 +69,19 @@ function localDate(value: Date) {
     String(value.getDate()).padStart(2, "0")].join("-");
 }
 function datePreset() {
-  const days = Number(select("rhythm-range").value);
+  const days = Number(range.value);
   if (!days) return;
   const today = new Date();
   to.value = localDate(today);
   today.setDate(today.getDate() - days + 1);
   from.value = localDate(today);
+}
+
+function syncFilters() {
+  element("portrait-hero").dataset.sport = filter.value;
+  for (const tab of sportTabs) tab.setAttribute("aria-pressed", String(tab.dataset.filterSport === filter.value));
+  for (const tab of rangeTabs) tab.setAttribute("aria-pressed", String(tab.dataset.filterRange === range.value));
+  element("rhythm-dates").hidden = range.value !== "custom";
 }
 
 function table(target: string, columns: string[], data: (string | Node)[][]) {
@@ -87,14 +103,24 @@ function button(label: string, run: () => void) {
   node.type = "button"; node.textContent = label; node.onclick = run;
   return node;
 }
-function card(title: string, value: string, definition: string, count: number) {
+function card(index: number, title: string, value: string, definition: string, count: number, unit = "") {
   const node = document.createElement("details");
   node.className = "panel rhythm-card";
+  node.style.setProperty("--card-index", String(index));
   const summary = document.createElement("summary");
   const heading = document.createElement("span");
   const output = document.createElement("strong");
   heading.textContent = title; output.textContent = value;
-  summary.append(heading, output);
+  if (unit) {
+    const label = document.createElement("small");
+    label.textContent = unit;
+    output.append(label);
+  }
+  const print = document.createElement("span");
+  print.className = "metric-print";
+  print.setAttribute("aria-hidden", "true");
+  print.append(...Array.from({length: 5}, () => document.createElement("i")));
+  summary.append(heading, output, print);
   const note = document.createElement("p");
   note.textContent = definition + " · " + count + " 条记录";
   node.append(summary, note);
@@ -104,38 +130,44 @@ function summary(sport: Filter) {
   const recognized = sport === "jump-rope" || sport === "running";
   const included = recognized ? rows.filter(row => row.count > 0).length : rows.length;
   const active = rows.filter(row => row.effective > 0);
-  const cards = [card("运动次数", String(included), "每条有确认动作的独立运动记录计一次", included),
-    card("有效时长", shown(rows.reduce((sum, row) => sum + (row.effective ?? 0), 0)) + " 秒",
-      "累加各连续段内有效动作间隔", active.length)];
+  const cards = [card(0, "运动次数", String(included), "每条有确认动作的独立运动记录计一次", included, "次"),
+    card(1, "有效时长", shown(rows.reduce((sum, row) => sum + (row.effective ?? 0), 0)),
+      "累加各连续段内有效动作间隔", active.length, "秒")];
   if (recognized) {
     const usable = rows.filter(row => row.frequency != null);
-    cards.push(card(sports[sport].count, String(rows.reduce((sum, row) => sum + (row.count ?? 0), 0)),
+    cards.push(card(2, sports[sport].count, String(rows.reduce((sum, row) => sum + (row.count ?? 0), 0)),
       "确认的" + (sport === "running" ? "落脚" : "跳跃") + "次数", rows.filter(row => row.count > 0).length),
-      card("典型频率", shown(middle(usable.map(row => row.frequency!))) + " " + sports[sport].unit,
-        "纳入记录的典型频率中位数。单次值为 60 ÷ 有效间隔中位数", usable.length));
+      card(3, "典型频率", shown(middle(usable.map(row => row.frequency!))),
+        "纳入记录的典型频率中位数。单次值为 60 ÷ 有效间隔中位数", usable.length, sports[sport].unit));
   }
   element("rhythm-summary").replaceChildren(...(sport === "unclassified" ? cards.slice(0, 1) : cards));
 }
 
+const plotPadding = {left: 47, right: 20, top: 31, bottom: 30};
 function chart(canvas: HTMLCanvasElement, series: Point[][], domain: [number, number],
-               xlabel: (x: number) => string, unit: string, band?: Baseline["band"], axisMax = 0) {
+               xlabel: (x: number) => string, unit: string, band?: Baseline["band"]) {
   const {width, height} = canvas.getBoundingClientRect();
   if (!width || !height) return;
   const scale = devicePixelRatio || 1;
-  canvas.width = Math.round(width * scale); canvas.height = Math.round(height * scale);
+  const w = Math.round(width * scale), h = Math.round(height * scale);
+  if (canvas.width !== w || canvas.height !== h) {canvas.width = w; canvas.height = h;}
   const context = canvas.getContext("2d")!;
-  context.scale(scale, scale);
+  context.setTransform(scale, 0, 0, scale, 0, 0);
+  context.lineWidth = 1;
+  context.setLineDash([]);
+  context.clearRect(0, 0, width, height);
   const style = getComputedStyle(canvas);
   const color = (key: string) => style.getPropertyValue(key).trim();
-  const colors = [color("--accent"), color("--kick")];
+  const colors = [color("--accent"), color("--melody")];
   const [lo, hi] = domain;
-  const left = 45, right = width - 20, top = 28, bottom = height - 28;
+  const {left, top} = plotPadding;
+  const right = width - plotPadding.right, bottom = height - plotPadding.bottom;
   const x = (value: number) => left + (value - lo) / Math.max(.001, hi - lo) * (right - left);
-  const maximum = Math.max(1, axisMax, band?.high ?? 0, ...series.flat().map(point => point.y ?? 0));
+  const maximum = Math.max(1, band?.high ?? 0, ...series.flat().map(point => point.y ?? 0));
   const y = (value: number) => bottom - value / (maximum * 1.1) * (bottom - top);
-  context.font = "12px system-ui";
-  context.fillStyle = color("--ink");
-  context.fillText(unit, left, 15);
+  context.font = "11px Consolas, 'Microsoft YaHei UI', monospace";
+  context.fillStyle = color("--muted");
+  context.fillText(unit, left, 17);
   if (band) {
     context.fillStyle = color("--tint");
     context.fillRect(left, y(band.high), right - left, y(band.low) - y(band.high));
@@ -144,31 +176,63 @@ function chart(canvas: HTMLCanvasElement, series: Point[][], domain: [number, nu
     context.beginPath(); context.moveTo(left, y(band.median)); context.lineTo(right, y(band.median)); context.stroke();
     context.setLineDash([]);
   }
-  for (let i = 0; i <= 4; i++) {
-    const val = maximum * i / 4;
+  const ticks = width < 430 ? 3 : 4;
+  for (let i = 0; i <= ticks; i++) {
+    const val = maximum * i / ticks;
     const offset = y(val);
     context.strokeStyle = color("--line");
     context.beginPath(); context.moveTo(left, offset); context.lineTo(right, offset); context.stroke();
-    context.fillStyle = color("--ink");
-    context.fillText(shown(val, maximum < 10 ? 1 : 0), 3, offset + 4);
-    const at = lo + (hi - lo) * i / 4;
-    context.textAlign = i === 0 ? "left" : i === 4 ? "right" : "center";
-    context.fillText(xlabel(at), x(at), height - 8);
+    context.fillStyle = color("--muted");
+    context.fillText(shown(val, maximum < 10 ? 1 : 0), 9, offset + 4);
+    const at = lo + (hi - lo) * i / ticks;
+    context.textAlign = i === 0 ? "left" : i === ticks ? "right" : "center";
+    context.fillText(xlabel(at), x(at), height - 9);
     context.textAlign = "left";
+  }
+  const isTrend = canvas === trend;
+  if (isTrend && dragStart !== undefined && brushEnd !== undefined) {
+    const first = left + (right - left) * Math.min(dragStart, brushEnd);
+    const last = left + (right - left) * Math.max(dragStart, brushEnd);
+    context.fillStyle = color("--tint");
+    context.fillRect(first, top, last - first, bottom - top);
+    context.strokeStyle = color("--accent");
+    context.setLineDash([3, 4]);
+    context.strokeRect(first, top, last - first, bottom - top);
+    context.setLineDash([]);
+  }
+  const selectedX = isTrend && focusedRecord ? x(dayNumber(focusedRecord.day)) : undefined;
+  if (selectedX !== undefined) {
+    context.strokeStyle = color("--tint-line");
+    context.lineWidth = 1;
+    context.beginPath(); context.moveTo(selectedX, top); context.lineTo(selectedX, bottom); context.stroke();
   }
   series.forEach((points, index) => {
     context.strokeStyle = context.fillStyle = colors[index % colors.length];
-    context.lineWidth = 2;
+    context.lineWidth = 2.2;
+    context.lineJoin = context.lineCap = "round";
+    context.setLineDash(index === 1 ? [4, 3] : []);
     let previous: Point | undefined;
+    context.beginPath();
     for (const point of points) {
       if (point.y === null) {previous = undefined; continue;}
-      if (previous?.y != null && previous.run === point.run) {
-        context.beginPath(); context.moveTo(x(previous.x), y(previous.y));
-        context.lineTo(x(point.x), y(point.y)); context.stroke();
-      }
-      context.beginPath(); context.arc(x(point.x), y(point.y), points.length > 80 ? 1.3 : 3.4, 0, 2 * Math.PI);
-      context.fill();
+      if (previous?.y == null || previous.run !== point.run) context.moveTo(x(point.x), y(point.y));
+      else context.lineTo(x(point.x), y(point.y));
       previous = point;
+    }
+    context.stroke();
+    context.setLineDash([]);
+    if (!isTrend && points.length > 80) return;
+    for (const point of points) {
+      if (point.y === null) continue;
+      const px = x(point.x), py = y(point.y);
+      if (index === 1) {context.fillRect(px - 2, py - 2, 4, 4); continue;}
+      context.beginPath(); context.arc(px, py, selectedX === px ? 6 : isTrend ? 3.6 : 2.3, 0, 2 * Math.PI);
+      context.fill();
+      context.save();
+      context.lineWidth = 1.5;
+      context.strokeStyle = color("--panel");
+      context.stroke();
+      context.restore();
     }
   });
 }
@@ -186,7 +250,12 @@ function trendChart() {
 
 function recordTable(sport: Filter) {
   const isSport = sport === "jump-rope" || sport === "running";
-  const selectRow = (row: Row) => button(row.day, () => void openRecord(row.id).catch(report));
+  const selectRow = (row: Row) => {
+    const today = button(row.day, () => void navigateRecord(row.id).catch(report));
+    today.dataset.record = row.id;
+    today.setAttribute("aria-label", "查看 " + new Date(row.started).toLocaleString() + " 的记录");
+    return today;
+  };
   const columns = sport === "all" ? ["日期", "运动", "有效时长（秒）"]
     : sport === "unclassified" ? ["日期", "待分类记录"]
     : ["日期", "有效时长（秒）", sports[sport].count, sports[sport].unit, "间隔波动率（%）", "有效间隔", "覆盖率"];
@@ -201,7 +270,12 @@ async function refresh(keepId?: string) {
   const serial = ++queryNumber;
   ++selectionNumber; ++compareNumber;
   detail = other = baseline = undefined;
+  focusedRecord = undefined;
+  dragStart = brushEnd = undefined;
+  element("trend-flag").hidden = element("comparison-flag").hidden = true;
   element("record-detail").hidden = element("compare-panel").hidden = true;
+  element("portrait-empty").hidden = true;
+  syncFilters();
   const sport = filter.value as Filter;
   const params = new URLSearchParams({sport, from: from.value, to: to.value, tz: String(-new Date().getTimezoneOffset())});
   applied = "?" + params;
@@ -209,8 +283,11 @@ async function refresh(keepId?: string) {
   element("trend-panel").hidden = true;
   element("rhythm-summary").replaceChildren();
   element("record-table").replaceChildren();
-  status.textContent = "正在读取运动记录。";
-  const results = await request<Row[]>("/api/rhythms" + applied);
+  filters.setAttribute("aria-busy", "true");
+  report("正在读取运动记录。");
+  const results = await request<Row[]>("/api/rhythms" + applied).finally(() => {
+    if (serial === queryNumber) filters.removeAttribute("aria-busy");
+  });
   if (serial !== queryNumber) return;
   rows = results;
   const start = dayNumber(params.get("from")!);
@@ -218,11 +295,16 @@ async function refresh(keepId?: string) {
   element<HTMLButtonElement>("rhythm-export").disabled = false;
   const isSport = sport === "jump-rope" || sport === "running";
   element("trend-panel").hidden = !isSport || !rows.length;
+  element("records-panel").hidden = !rows.length;
+  element("portrait-empty").hidden = !!rows.length;
+  document.querySelector<HTMLButtonElement>("#widen-range")!.hidden = range.value === "30";
+  element("rhythm-date-caption").textContent = (params.get("from") ?? "") + "  →  " + (params.get("to") ?? "");
   const begin = element<HTMLAnchorElement>("new-motion");
   begin.href = isSport ? "/live?sport=" + sport : "/live";
   begin.textContent = isSport ? "开始" + sports[sport].name : "开始运动";
   if (isSport) localStorage.setItem(scopedKey("sport"), sport);
   summary(sport); recordTable(sport); trendChart();
+  status.classList.toggle("portrait-announcement", !rows.length);
   status.textContent = rows.length ? "" : "这个日期范围内没有符合条件的记录。";
   if (keepId && rows.some(row => row.id === keepId)) await openRecord(keepId);
 }
@@ -241,12 +323,15 @@ function histogram(data: Metrics) {
   bins.forEach((count, i) => {
     const row = document.createElement("div");
     const title = document.createElement("span");
-    const bar = document.createElement("meter");
+    const bar = document.createElement("span");
     const number = document.createElement("span");
     const digits = field === "dt" ? 2 : 0;
     title.textContent = shown(min + i * width, digits) + "–" + shown(min + (i + 1) * width, digits)
       + (field === "dt" ? " 秒" : " 步/分");
-    bar.max = largest; bar.value = count; bar.setAttribute("aria-label", title.textContent);
+    bar.className = "histogram-bar";
+    bar.style.setProperty("--amount", String(count / largest));
+    bar.style.setProperty("--row-index", String(i));
+    bar.setAttribute("aria-hidden", "true");
     number.textContent = String(count);
     row.append(title, bar, number); target.append(row);
   });
@@ -269,6 +354,10 @@ function related(detail: Detail, interval?: [number, number], target = "motion-w
 function showSegment(segment: Segment) {
   if (!detail) return;
   selected = [segment[0], segment[1]];
+  element("motion-timeline").querySelectorAll("button").forEach(node => {
+    node.setAttribute("aria-pressed", String(node.dataset.start === String(segment[0])
+      && node.dataset.end === String(segment[1])));
+  });
   element("segment-detail").textContent = shown(segment[0], 2) + "–" + shown(segment[1], 2) + " 秒 · " + states[segment[2]];
   related(detail, selected);
   compareChart();
@@ -277,6 +366,7 @@ function openDetail(record: Detail) {
   detail = record;
   selected = undefined;
   element("record-detail").hidden = false;
+  element("record-detail").dataset.entering = "true";
   element("classify-record").hidden = record.sport != null;
   element("record-title").textContent = sportName(record.sport) + " · " + new Date(record.started).toLocaleString();
   const data = record.metrics;
@@ -300,6 +390,8 @@ function openDetail(record: Detail) {
     node.style.flexGrow = String(segment[1] - segment[0]);
     node.title = states[segment[2]] + " · " + shown(segment[0], 2) + "–" + shown(segment[1], 2) + " 秒";
     node.setAttribute("aria-label", node.title);
+    node.setAttribute("aria-pressed", "false");
+    node.dataset.start = String(segment[0]); node.dataset.end = String(segment[1]);
     return node;
   }));
   table("motion-segments", ["区间（秒）", "类型"], data.timeline.map(segment => [
@@ -313,12 +405,17 @@ async function openRecord(id: string, against?: string) {
   ++compareNumber;
   detail = other = baseline = undefined;
   element("compare-panel").hidden = true;
+  element("comparison-flag").hidden = true;
   const record = await request<Detail>("/api/rhythms/" + id);
   if (serial !== selectionNumber) return;
+  for (const row of element("record-table").querySelectorAll("tr")) {
+    row.dataset.selected = String(row.querySelector("button")?.dataset.record === id);
+  }
   openDetail(record);
   if (!record.sport || !record.metrics) return;
   const history = rows.filter(row => row.id !== id && row.sport === record.sport);
   element("compare-panel").hidden = false;
+  element("compare-panel").dataset.entering = "true";
   const result = await request<Baseline>("/api/rhythms/" + id + "/baseline");
   if (serial !== selectionNumber) return;
   baseline = result;
@@ -328,6 +425,15 @@ async function openRecord(id: string, against?: string) {
     ...history.filter(row => row.id !== previous?.id).map(row => new Option("自选 · " + row.day, row.id)));
   compare.value = against ?? "";
   await updateComparison();
+}
+async function navigateRecord(id: string, against?: string) {
+  await openRecord(id, against);
+  if (detail?.id !== id) return;
+  const target = element(against ? "compare-panel" : "record-detail");
+  if (!target.hidden) {
+    const reduced = document.documentElement.dataset.motion === "reduce" || matchMedia("(prefers-reduced-motion: reduce)").matches;
+    target.scrollIntoView({behavior: reduced ? "instant" : "smooth", block: "start"});
+  }
 }
 async function updateComparison() {
   const serial = ++compareNumber;
@@ -357,13 +463,13 @@ function compareChart() {
     const lo = Math.min(...peer.map(item => item.rate)) * .98;
     const hi = Math.max(...peer.map(item => item.rate)) * 1.02;
     return side.filter(interval => {
-    if (speed === "all") return true;
-    if (speed === "segment") {
-      if (!selected) return false;
-      const ratio = relative ? bounds(data) / bounds(main) : 1;
-      return interval.start >= data.first + (selected[0] - main.first) * ratio
-        && interval.end <= data.first + (selected[1] - main.first) * ratio;
-    }
+      if (speed === "all") return true;
+      if (speed === "segment") {
+        if (!selected) return false;
+        const ratio = relative ? bounds(data) / bounds(main) : 1;
+        return interval.start >= data.first + (selected[0] - main.first) * ratio
+          && interval.end <= data.first + (selected[1] - main.first) * ratio;
+      }
       return interval.rate >= lo && interval.rate <= hi;
     }).map(item => item.dt);
   };
@@ -376,12 +482,27 @@ function compareChart() {
       + " · " + baseline.rows.length + " 条 · " + baseline.rows.map(row => row.day).join("、")
       + (baseline.broadened ? "。同佩戴样本不足，已纳入其他佩戴配置。" : "。")
     : "个人基准资料不足。已有 " + (baseline?.rows.length ?? 0) + " 条可比较记录，至少需要 3 条。";
+  const useDelta = Boolean(match || band);
+  const unit = sports[detail.sport].unit;
+  const readouts = [
+    ["典型频率", useDelta ? signed(delta(main.frequency, match?.frequency ?? band?.median ?? null)) : shown(main.frequency), unit],
+    ["有效时长", match ? signed(main.effective - match.effective) : shown(main.effective), "秒"],
+    ["间隔波动率", match ? signed(delta(m, n)) : shown(m), match ? "个百分点" : "%"],
+  ];
   element("comparison-delta").textContent = match
-    ? "相对 " + new Date(other!.started).toLocaleDateString() + " · 典型频率 " + signed(delta(main.frequency, match.frequency))
-      + " " + sports[detail.sport].unit + " · 有效时长 " + signed(main.effective - match.effective) + " 秒 · 波动率 "
-      + (m == null || n == null ? "资料不足，每侧需至少 3 个符合条件的间隔" : signed(m - n) + " 个百分点")
-    : band ? "相对个人基准中位数 " + signed(delta(main.frequency, band.median)) + " " + sports[detail.sport].unit
-    : "典型频率 " + shown(main.frequency) + " " + sports[detail.sport].unit + " · 间隔波动率 " + shown(main.variation) + "%";
+    ? "相对 " + new Date(other!.started).toLocaleDateString() + " 的变化"
+      + (m == null || n == null ? "。每侧至少需要 3 个符合条件的间隔，才会显示波动率差值。" : "")
+    : band ? "典型频率相对个人基准中位数的变化" : "所选记录的节奏";
+  element("compare-readouts").replaceChildren(...readouts.map(([title, value, unit]) => {
+    const item = document.createElement("div");
+    const heading = document.createElement("dt");
+    const number = document.createElement("dd");
+    const suffix = document.createElement("small");
+    heading.textContent = title; number.textContent = value;
+    if (value !== "—") {suffix.textContent = unit; number.append(suffix);}
+    item.append(heading, number);
+    return item;
+  }));
   const legend = element("comparison-legend");
   legend.replaceChildren(button("当前 · " + new Date(detail.started).toLocaleDateString(), () => {
     element("record-detail").scrollIntoView();
@@ -399,20 +520,79 @@ function compareChart() {
 
 function timelinePoint(canvas: HTMLCanvasElement, event: PointerEvent | MouseEvent) {
   const box = canvas.getBoundingClientRect();
-  return Math.max(0, Math.min(1, (event.clientX - box.left - 45) / (box.width - 65)));
+  const usable = box.width - plotPadding.left - plotPadding.right;
+  return Math.max(0, Math.min(1, (event.clientX - box.left - plotPadding.left) / usable));
 }
-trend.onpointerdown = event => {dragStart = timelinePoint(trend, event); trend.setPointerCapture(event.pointerId);};
-trend.onpointerup = event => {
-  if (!rows.length) return;
-  const end = timelinePoint(trend, event), start = dragStart ?? end;
-  const [low, high] = trendWindow, span = high - low;
-  const a = low + Math.min(start, end) * span, b = low + Math.max(start, end) * span;
-  const picked = rows.filter(row => dayNumber(row.day) >= a - .04 * span && dayNumber(row.day) <= b + .04 * span);
-  const nearest = rows.reduce((best, row) => Math.abs(dayNumber(row.day) - b) < Math.abs(dayNumber(best.day) - b) ? row : best);
-  if (Math.abs(start - end) > .025 && picked.length > 1) void openRecord(picked[0].id, picked.at(-1)!.id).catch(report);
-  else void openRecord(nearest.id).catch(report);
+function flag(canvas: HTMLCanvasElement, name: string, position: number, label: string) {
+  const node = element(name);
+  const width = canvas.getBoundingClientRect().width;
+  const at = plotPadding.left + position * (width - plotPadding.left - plotPadding.right);
+  node.textContent = label;
+  node.hidden = false;
+  const half = Math.min(width / 2, node.offsetWidth / 2 + 7);
+  node.style.setProperty("--flag-left", Math.max(half, Math.min(width - half, at)) + "px");
+}
+const trendDay = (position: number) => trendWindow[0] + (trendWindow[1] - trendWindow[0]) * position;
+const isoDay = (value: number) => new Date(value * 86_400_000).toISOString().slice(0, 10);
+function pointAt(position: number) {
+  const target = trendDay(position);
+  return rows.reduce((best, row) => Math.abs(dayNumber(row.day) - target) < Math.abs(dayNumber(best.day) - target) ? row : best);
+}
+function previewRecord(row: Row) {
+  focusedRecord = row;
+  const field = metric.value as Metric;
+  const sport = filter.value as Sport;
+  const rate = row[field];
+  flag(trend, "trend-flag", (dayNumber(row.day) - trendWindow[0]) / (trendWindow[1] - trendWindow[0]),
+    row.day + " · " + (rate == null ? "资料不足" : shown(rate) + (field === "variation" ? " %" : " " + sports[sport].unit)));
+  trendChart();
+}
+function clearTrend() {
+  focusedRecord = undefined;
+  dragStart = brushEnd = undefined;
+  element("trend-flag").hidden = true;
+  trendChart();
+}
+trend.onpointerdown = event => {
+  if (!rows.length || event.button !== 0) return;
+  dragStart = brushEnd = timelinePoint(trend, event);
+  trend.setPointerCapture(event.pointerId);
 };
-comparison.onclick = event => {
+trend.onpointermove = event => {
+  if (!rows.length || element("trend-panel").hidden) return;
+  const at = timelinePoint(trend, event);
+  if (dragStart !== undefined) {
+    brushEnd = at;
+    flag(trend, "trend-flag", at, isoDay(trendDay(Math.min(dragStart, at))) + " → " + isoDay(trendDay(Math.max(dragStart, at))));
+    trendChart();
+  } else {
+    const row = pointAt(at);
+    if (focusedRecord !== row) previewRecord(row);
+  }
+};
+trend.onpointerleave = () => {if (dragStart === undefined) clearTrend();};
+trend.onpointercancel = clearTrend;
+trend.onblur = clearTrend;
+trend.onpointerup = event => {
+  if (!rows.length || dragStart === undefined) return;
+  const end = timelinePoint(trend, event), start = dragStart ?? end;
+  const span = trendWindow[1] - trendWindow[0];
+  const a = trendDay(Math.min(start, end)), b = trendDay(Math.max(start, end));
+  const picked = rows.filter(row => dayNumber(row.day) >= a - .04 * span && dayNumber(row.day) <= b + .04 * span);
+  clearTrend();
+  if (Math.abs(start - end) > .025 && picked.length > 1) void navigateRecord(picked[0].id, picked.at(-1)!.id).catch(report);
+  else void navigateRecord(pointAt(end).id).catch(report);
+};
+trend.onkeydown = event => {
+  if (!rows.length) return;
+  if (event.key === "Escape") {clearTrend(); return;}
+  if (event.key === "Enter") {void navigateRecord((focusedRecord ?? rows[0]).id).catch(report); return;}
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+  event.preventDefault();
+  const index = focusedRecord ? rows.indexOf(focusedRecord) + (event.key === "ArrowLeft" ? 1 : -1) : 0;
+  previewRecord(rows[Math.max(0, Math.min(rows.length - 1, index))]);
+};
+function comparisonPoint(event: MouseEvent) {
   if (!detail?.metrics) return;
   const position = timelinePoint(comparison, event), bounds = (m: Metrics) => m.last - m.first;
   const box = comparison.getBoundingClientRect();
@@ -426,10 +606,23 @@ comparison.onclick = event => {
     const at = data.first + position * (alignment.value === "relative" ? bounds(data) : maxLength);
     const interval = data.intervals.find(item => item.start <= at && item.end >= at);
     if (!interval) return [];
-    const plottedY = box.height - 28 - interval.rate / (maximum * 1.1) * (box.height - 56);
+    const floor = box.height - plotPadding.bottom;
+    const plottedY = floor - interval.rate / (maximum * 1.1) * (floor - plotPadding.top);
     return [{record, interval, distance: Math.abs(event.clientY - box.top - plottedY)}];
   }).sort((a, b) => a.distance - b.distance);
-  const chosen = candidates[0];
+  return candidates[0];
+}
+comparison.onpointermove = event => {
+  if (event.pointerType === "touch") return;
+  const chosen = comparisonPoint(event);
+  if (!chosen || !chosen.record.sport) {element("comparison-flag").hidden = true; return;}
+  flag(comparison, "comparison-flag", timelinePoint(comparison, event),
+    (chosen.record === detail ? "当前 · " : "参照 · ") + shown(chosen.interval.rate)
+    + " " + sports[chosen.record.sport].unit + " · " + shown(chosen.interval.start, 2) + " 秒");
+};
+comparison.onpointerleave = () => {element("comparison-flag").hidden = true;};
+comparison.onclick = event => {
+  const chosen = comparisonPoint(event);
   if (!chosen) return;
   const {record, interval} = chosen;
   if (record === detail) showSegment([interval.start, interval.end, "active"]);
@@ -438,15 +631,26 @@ comparison.onclick = event => {
 compare.onchange = () => void updateComparison().catch(report);
 alignment.onchange = select("compare-speed").onchange = compareChart;
 select("histogram-metric").onchange = () => {if (detail?.metrics) histogram(detail.metrics);};
-metric.onchange = trendChart;
+metric.onchange = () => {if (focusedRecord) previewRecord(focusedRecord); else trendChart();};
 new ResizeObserver(trendChart).observe(trend);
 new ResizeObserver(compareChart).observe(comparison);
 window.addEventListener("studio-theme", () => {trendChart(); compareChart();});
 
-element<HTMLFormElement>("rhythm-filter").onsubmit = event => {event.preventDefault(); void refresh().catch(report);};
-filter.onchange = () => void refresh().catch(report);
-select("rhythm-range").onchange = () => {datePreset(); void refresh().catch(report);};
-from.onchange = to.onchange = () => {select("rhythm-range").value = "custom";};
+filters.onsubmit = event => {event.preventDefault(); void refresh().catch(report);};
+for (const tab of sportTabs) tab.onclick = () => {
+  if (filter.value === tab.dataset.filterSport || !filters.reportValidity()) return;
+  filter.value = tab.dataset.filterSport!;
+  void refresh().catch(report);
+};
+function changeRange(value: string) {
+  range.value = value;
+  syncFilters();
+  if (value === "custom") {from.focus(); return;}
+  datePreset();
+  void refresh().catch(report);
+}
+for (const tab of rangeTabs) tab.onclick = () => changeRange(tab.dataset.filterRange!);
+element<HTMLButtonElement>("widen-range").onclick = () => changeRange("30");
 element<HTMLButtonElement>("rhythm-export").onclick = async () => {
   try {download(await binary("/api/rhythms/csv" + applied), "BeatDance-" + filter.value + "-records.csv");}
   catch (error) {report(error);}
@@ -503,7 +707,7 @@ try {
     const day = localDate(new Date(initial.started));
     if (day < from.value) from.value = day;
     if (day > to.value) to.value = day;
-    select("rhythm-range").value = "custom";
+    range.value = "custom";
   }
   await refresh(id ?? undefined);
 } catch (error) {report(error);}

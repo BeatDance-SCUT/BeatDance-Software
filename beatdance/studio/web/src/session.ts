@@ -69,6 +69,9 @@ const sources = element<HTMLSelectElement>("sources");
 const message = element("live-message");
 const preview = element<HTMLAudioElement>("take-preview");
 const showJump = jumpPrint(element<HTMLCanvasElement>("jump-print"));
+const runCanvas = element<HTMLCanvasElement>("run-print");
+const showRun = jumpPrint(runCanvas, true);
+const stage = runCanvas.closest<HTMLElement>(".live-stage")!;
 const steps = [...document.querySelectorAll<HTMLElement>(".device-path li")];
 const lights = [...element("beat-lights").children];
 const states: Record<string, string> = {
@@ -93,22 +96,43 @@ const styleField = element<HTMLSelectElement>("running-style");
 const project = element<HTMLButtonElement>("project");
 const stopProject = element<HTMLButtonElement>("stop-project");
 const runTrial = element<HTMLButtonElement>("run-trial");
+const primer = element("motion-primer");
+const sportWear = element("sport-wear");
+const cueButton = element<HTMLButtonElement>("motion-cue");
 const selectedSport = () => sportField.value as Sport;
 styleField.replaceChildren(...Object.entries(runningStyles).map(([key, title]) => new Option(title, key)));
 
 function sportDisplay(sport = selectedSport()) {
   const running = sport === "running";
+  if (primer.dataset.sport !== sport) {
+    primer.dataset.sport = stage.dataset.sport = sport;
+    element("primer-wear").textContent = running ? "戴在右腕" : "戴好腕带";
+    element("primer-impact").textContent = running ? "确认落脚" : "确认跳跃";
+  }
   element("live-unit").textContent = sports[sport].unit;
   element("tone-display").hidden = element("rope-instrument").hidden = running;
   element("running-style-label").hidden = !running;
   runTrial.hidden = !running;
   element("jump-print").hidden = running;
-  element("sport-wear").textContent = running
+  runCanvas.hidden = !running;
+  sportWear.textContent = running
     ? "右腕佩戴，传感器方向与采集说明一致。认领后可先试跑确认步点。"
     : "确认腕带佩戴方向。轻重挥校准适用于跳绳。";
   start.textContent = "开始" + sports[sport].name;
   if (!status?.id && !status?.trial) element("live-count").textContent = "";
 }
+
+cueButton.onclick = () => {
+  for (const tile of primer.querySelectorAll<HTMLElement>(".primer-art")) {
+    tile.getAnimations().forEach(animation => animation.cancel());
+  }
+  if (document.documentElement.dataset.motion === "reduce" || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    primer.dataset.cue = "static";
+    return;
+  }
+  primer.dataset.cue = "";
+  requestAnimationFrame(() => requestAnimationFrame(() => {primer.dataset.cue = "play";}));
+};
 sportField.onchange = () => {
   localStorage.setItem(scopedKey("sport"), sportField.value);
   styleField.selectedIndex = 0;
@@ -160,6 +184,7 @@ async function flushReceipts() {
 
 function stopAudio(at: number) {
   showJump();
+  showRun();
   for (const group of audio?.stop() ?? []) {
     if (activeAudioId) record(activeAudioId, {...group, at_s: Math.max(0, at), kind: "cutoff"});
   }
@@ -178,7 +203,8 @@ function acceptEvent(event: LiveEvent, backlog: boolean) {
   const beat = event.beat;
   if (!backlog && event.performance_id === status?.id) {
     element("live-tempo").parentElement!.dataset.idle = "false";
-    if (status.sport !== "running") showJump(beat.beat, beat.drum_bpm, beat.brightness);
+    if (status.sport === "running") showRun(beat.beat, beat.step_spm ?? beat.drum_bpm);
+    else showJump(beat.beat, beat.drum_bpm, beat.brightness);
     element<HTMLMeterElement>("live-tone").value = beat.brightness;
     lights.forEach((light, index) => light.classList.toggle("active", index + 1 === beat.beat));
   }
@@ -196,6 +222,7 @@ function update(next: Status) {
     stopAudio(next.server_mono - (status.started_mono ?? next.server_mono));
   }
   status = next;
+  stage.dataset.state = next.state;
   document.body.dataset.recording = String(Boolean(next.id));
   sportField.disabled = styleField.disabled = Boolean(next.id || next.calibrating || next.trial);
   if (next.sport) sportField.value = next.sport;
@@ -252,9 +279,15 @@ function update(next: Status) {
   if (online && next.state === "locked") {
     element("live-tempo").parentElement!.dataset.idle = "false";
     element("live-tempo").textContent = next.cadence == null ? "—" : Math.round(next.cadence).toString();
+  } else if (next.trial?.cadence && next.trial.count > 0) {
+    const tempo = element("live-tempo");
+    tempo.parentElement!.dataset.idle = "false";
+    tempo.textContent = Math.round(next.trial.cadence).toString();
+    showRun(next.trial.count % 4 + 1, next.trial.cadence);
   } else {
     element("live-tempo").parentElement!.dataset.idle = "true";
     showJump();
+    showRun();
     element<HTMLMeterElement>("live-tone").value = 0;
     element("live-tempo").textContent = "—";
     lights.forEach(light => light.classList.remove("active"));

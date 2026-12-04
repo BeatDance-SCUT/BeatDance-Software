@@ -6,42 +6,63 @@
   <title>本机账户 · BeatDance Studio</title>
   <link rel="stylesheet" href="/studio.css">
   <link rel="stylesheet" href="/session.css">
+  <link rel="stylesheet" href="/motion.css">
   <script type="module" src="/dist/account.js"></script>
 </head>
-<body>
+<body class="session-page account-page">
+  <a class="skip-link" href="#main">跳到内容</a>
   <header class="mast"><div class="wrap top">
-    <a class="brand" href="/">BeatDance <em>Studio</em></a>
-    <nav aria-label="工作区"><a href="/">试听示例</a></nav>
-    <button id="theme" type="button" aria-pressed="false"><span id="theme-label">亮色</span></button>
+    <a class="brand" href="/"><b aria-hidden="true"><i></i><i></i><i></i><i></i></b>BeatDance <em>Studio</em></a>
+    <nav aria-label="工作区"><a href="/">素材编曲</a><a href="/account" aria-current="page">账户</a></nav>
+    <button id="theme" type="button" aria-pressed="false"><span class="theme-disc" aria-hidden="true"></span><span id="theme-label">亮色</span></button>
   </div></header>
-  <main class="wrap">
-    <section class="panel account-panel">
-      <h1>本机账户</h1>
-      <form id="credentials">
-        <label>操作 <select id="operation">
-          <option value="login">登录</option><option value="register">注册</option>
-          <option value="setup">初始化 admin</option><option value="recover">用恢复码重设密码</option>
-        </select></label>
-        <label>登录名 <input id="login" autocomplete="username" maxlength="32" required></label>
-        <label id="register-name" hidden>显示名 <input id="display-name" maxlength="48"></label>
-        <label id="code-label" hidden><span id="code-title">恢复码</span> <input id="code" autocomplete="off" maxlength="64"></label>
-        <label>密码 <input type="password" id="password" autocomplete="current-password" maxlength="128" required></label>
-        <p id="setup-help" class="hint" hidden>用 <code>--setup-admin</code> 启动 Studio，在启动终端获取一次性初始化码。</p>
-        <button type="submit" class="primary">继续</button>
-      </form>
-      <form id="rename-account" hidden>
-        <label>显示名 <input id="current-name" required maxlength="48"></label>
-        <button type="submit">保存显示名</button>
-        <button type="button" id="logout" hidden>保存草稿并退出</button>
-      </form>
-      <section id="offline-recovery" hidden>
-        <h2>保存你的离线恢复码</h2>
-        <p>这组恢复码只显示一次。请复制或抄下。重设密码后，旧码和旧登录会失效。</p>
-        <output id="recovery-value" class="recovery-value"></output>
-        <a class="action-link" id="after-account" href="/">进入工作区</a>
+  <main class="wrap" id="main">
+    <div class="account-layout">
+      <figure class="account-print" id="account-print" data-mode="login">
+        <div class="portal-plate" aria-hidden="true">
+          <div class="portal-orbits"><i></i><i></i><i></i><i></i><i></i></div>
+          <div class="portal-card"><b></b><b></b><b></b><span></span></div>
+          <div class="portal-point"></div>
+          <div class="portal-groove"><i></i><i></i><i></i><i></i></div>
+        </div>
+        <figcaption><strong>你的工作区</strong><span>用本机账户找回自己的运动、作品和草稿。</span></figcaption>
+      </figure>
+      <section class="panel account-panel" aria-labelledby="account-title">
+        <h1 id="account-title">登录 Studio<span class="brand-dot">.</span></h1>
+        <p id="account-hint" class="hint">登录后可继续上次的运动与编曲。</p>
+        <form id="credentials">
+          <div class="segmented account-modes" id="account-modes" role="group" aria-label="选择账户操作">
+            <button type="button" data-action="login" aria-pressed="true">登录</button>
+            <button type="button" data-action="register" aria-pressed="false">注册</button>
+          </div>
+          <label>登录名 <input id="login" autocomplete="username" maxlength="32" required></label>
+          <label id="register-name" hidden>显示名 <input id="display-name" maxlength="48"></label>
+          <label id="code-label" hidden><span id="code-title">恢复码</span><input id="code" autocomplete="off" maxlength="64"></label>
+          <div class="password-field">
+            <label>密码 <input type="password" id="password" autocomplete="current-password" maxlength="128" required></label>
+            <button id="password-toggle" type="button" aria-controls="password" aria-pressed="false">显示</button>
+          </div>
+          <p id="setup-help" class="hint" hidden>用 <code>--setup-admin</code> 启动 Studio，在终端获取一次性初始化码。</p>
+          <button id="account-submit" type="submit" class="primary"><span>登录</span><span aria-hidden="true">↗</span></button>
+          <div class="account-alternatives">
+            <button type="button" data-action="recover" aria-pressed="false">使用恢复码</button>
+            <button type="button" data-action="setup" aria-pressed="false">初始化 admin</button>
+          </div>
+        </form>
+        <form id="rename-account" hidden>
+          <label>显示名 <input id="current-name" required maxlength="48"></label>
+          <div class="button-row"><button type="submit">保存显示名</button><button type="button" id="logout" hidden>保存草稿并退出</button></div>
+          <a href="/">返回工作区 ↗</a>
+        </form>
+        <section id="offline-recovery" hidden>
+          <p>这组恢复码只显示一次。请复制或抄下。重设密码后，旧码和旧登录会失效。</p>
+          <output id="recovery-value" class="recovery-value" aria-label="离线恢复码"></output>
+          <div class="button-row"><button id="copy-recovery" type="button">复制恢复码</button>
+          <a class="action-link" id="after-account" href="/">进入工作区 ↗</a></div>
+        </section>
+        <p id="account-status" class="session-message" role="status"></p>
       </section>
-      <p id="account-status" role="status"></p>
-    </section>
+    </div>
   </main>
 </body>
 </html>

@@ -7,6 +7,7 @@
   <title>设置与帮助 · BeatDance Studio</title>
   <link rel="stylesheet" href="/studio.css">
   <link rel="stylesheet" href="/session.css">
+  <link rel="stylesheet" href="/motion.css">
   <script type="module" src="/dist/settings.js"></script>
 </head>
 <body class="session-page">
@@ -14,7 +15,7 @@
   <header class="mast"><div class="wrap top">
       <a class="brand" href="/" aria-label="BeatDance Studio"><b aria-hidden="true"><i></i><i></i><i></i><i></i></b>BeatDance <em>Studio</em></a>
       <nav aria-label="工作区"><a href="/">素材编曲</a><a href="/live">现场演奏</a><a href="/works">作品库</a><a href="/settings" aria-current="page">设置</a><a href="/rhythms">节律画像</a><a id="account-link" href="/account">登录</a></nav>
-      <div class="account-actions"><button type="button" id="logout" hidden>保存草稿并退出</button>
+      <div class="account-actions"><button type="button" id="logout" aria-label="保存草稿并退出" hidden><span class="logout-wide">保存草稿并退出</span><span class="logout-compact" aria-hidden="true">退出</span></button>
       <button type="button" id="theme" aria-label="暗色主题" aria-pressed="false"><span class="theme-disc" aria-hidden="true"></span><span id="theme-label">亮色</span></button></div>
     </div></header>
   <main class="wrap" id="main">
