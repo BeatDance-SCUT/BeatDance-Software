@@ -32,8 +32,7 @@ from .sport import SPORTS, sport_id
 LEASE_SECONDS = 4
 RECOVERY_SECONDS = 30
 SOURCE_TIMEOUT = 5
-FIT_FIELDS = ("initial_actions", "window", "min_period_s", "max_period_s", "fresh_s",
-              "initial_spread", "stop_periods", "quiet_s")
+FIT_FIELDS = ("initial_actions", "window", "min_period_s", "max_period_s", "fresh_s", "initial_spread")
 
 
 def identity(value):
@@ -193,7 +192,6 @@ class Take:
             replay.log_confirmations(replay.counter.finish(), settled=True)
             self.publish_confirmations(replay, before, now, eligible=False)
         self.replay = None
-        self.cadence = None
         self.guide.break_motion(now - self.started, reason)
 
     def advance_music(self, now):
@@ -291,7 +289,6 @@ class Take:
                 self.guide.set_activity(now - self.started, "receiving")
             self.publish_confirmations(replay, previous_confirmations, now, eligible=not delayed)
             self.guide.motion_tick(now - self.started, quiet=replay.quiet_motion and not delayed)
-            self.cadence = 60 / self.guide.motion_period if self.guide.motion_period else None
             if replay.gyro is not None and self.guide.activity == "moving" and not delayed:
                 self.guide_gyro = replay.gyro
                 self.guide_tone = tone(self.snapshot, replay.gyro)
@@ -774,7 +771,7 @@ class LiveStudio:
             "recovery_seconds": self.recovery_seconds,
             "instrument": take.snapshot if take else None,
             "sport": take.sport if take else None, "count": take.count if take else 0,
-            "cadence": take.cadence if take else None,
+            "cadence": (take.guide.cadence_spm if take.guide else take.cadence) if take else None,
             "guidance": take.guide.snapshot() if take and take.guided else None,
             "player_ready": bool(take and take.player_ready),
             "pending_beat": take.future_plan(now) if take and take.guided and self.controller == client and client else None,

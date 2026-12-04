@@ -33,6 +33,33 @@ def grid(begin, end, bpm):
 
 
 class ContinuousTests(unittest.TestCase):
+    def test_stop_requires_three_seconds_with_or_without_quiet_samples(self):
+        guide, _ = run(grid(0, 10, 120), 10.1)
+        guide.motion_tick(12.999)
+        self.assertEqual(guide.activity, "moving")
+        guide.motion_tick(13.)
+        self.assertEqual(guide.activity, "motion_stopped")
+        self.assertEqual(guide.cadence_spm, 120)
+        self.assertIsNone(guide.motion_period)
+
+        quiet = ContinuousGuide()
+        quiet.motion_tick(1., quiet=True)
+        quiet.motion_tick(3.999, quiet=True)
+        self.assertEqual(quiet.activity, "listening")
+        quiet.motion_tick(4., quiet=True)
+        self.assertEqual(quiet.activity, "motion_stopped")
+
+    def test_cadence_holds_across_gap_until_a_new_valid_interval(self):
+        guide, _ = run(grid(0, 10, 120), 10.1)
+        guide.break_motion(10.4, "signal_gap")
+        self.assertEqual(guide.cadence_spm, 120)
+        first = guide.observe({"source": "waveform", "estimated_s": 18.}, 18.1)
+        self.assertIsNone(first["interval_s"])
+        self.assertEqual(guide.cadence_spm, 120)
+        second = guide.observe({"source": "waveform", "estimated_s": 18.6}, 18.7)
+        self.assertTrue(second["valid_interval"])
+        self.assertAlmostEqual(guide.cadence_spm, 100)
+
     def test_unchanged_grid_and_arrangement_during_phase_shifts_rest_gap_and_restart(self):
         actions = grid(0, 40, 120)
         baseline, expected = run(actions)

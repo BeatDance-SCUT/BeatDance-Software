@@ -16,6 +16,7 @@ MIN_LEAD_S = .035
 
 @dataclass(frozen=True)
 class ContinuousParameters:
+    stop_s: float = 3.
     bars_per_phrase: int = 4
     coverage: float = .75
     entry_difference: float = .05
@@ -51,6 +52,8 @@ class ContinuousGuide:
         self.evidence = deque(maxlen=self.p.evidence_phrases)
         self.last_action = self.quiet_since = None
         self.motion_period = None
+        # The displayed cadence survives gaps while the fitting window starts fresh.
+        self.cadence_spm = None
         self.activity = "listening"
         self.decisions = []
         self.direction = self.last_direction = self.cooldown = 0
@@ -108,6 +111,8 @@ class ContinuousGuide:
             else:
                 self.recent.clear()
             self.motion_period, spread = center_spread(self.recent)
+            if self.motion_period is not None:
+                self.cadence_spm = 60 / self.motion_period
             if self.initial is None:
                 if len(self.recent) == FIT.initial_actions - 1 and spread <= self.motion_period * FIT.initial_spread:
                     self.bpm = round(60 / self.motion_period, 2)
@@ -132,9 +137,8 @@ class ContinuousGuide:
                 self.quiet_since = now
         else:
             self.quiet_since = None
-        overdue = self.last_action is not None and now - self.last_action > FIT.stop_periods * (
-            self.motion_period or (60 / self.bpm if self.bpm else FIT.max_period_s))
-        still = self.quiet_since is not None and now - self.quiet_since >= FIT.quiet_s
+        overdue = self.last_action is not None and now - self.last_action >= self.p.stop_s
+        still = self.quiet_since is not None and now - self.quiet_since >= self.p.stop_s
         if overdue or (still and self.activity in {"moving", "receiving", "listening"}):
             self.break_motion(now, "motion_stopped")
 

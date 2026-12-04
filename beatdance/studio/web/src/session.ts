@@ -454,7 +454,8 @@ function update(next: Status) {
     stage.dataset.guide = reliable ? "active" : "listening";
     element("live-count").textContent = pendingTake ? "—" : String(next.count);
     element("live-elapsed").textContent = timeLabel(elapsed);
-    element("live-tempo").textContent = online && reliable && next.cadence != null ? String(Math.round(next.cadence)) : "—";
+    const showCadence = guide ? !next.paused : reliable;
+    element("live-tempo").textContent = online && showCadence && next.cadence != null ? String(Math.round(next.cadence)) : "—";
     element("live-connection").textContent = online ? "本机已连接" : "正在重连本机";
     element("live-state").textContent = states[phase] ?? phase;
     element("take-detail").textContent = next.packets + " 个样本" + (next.jitter_ms == null ? "" : " · 抖动 " + next.jitter_ms + " ms");

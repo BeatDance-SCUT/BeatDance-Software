@@ -1,6 +1,7 @@
 {
   "version": "rope-guide-v2",
   "parameters": {
+    "stop_s": 3.0,
     "bars_per_phrase": 4,
     "coverage": 0.75,
     "entry_difference": 0.05,
@@ -334,10 +335,10 @@
         "elapsed_from_first_evidence_s": 17.23587615703798,
         "planned_target_at_s": null,
         "outcome": {
-          "at_s": 116.44,
+          "at_s": 118.12,
           "reason": "change_hold",
-          "bpm": 108.32,
-          "number": 119
+          "bpm": 106.82,
+          "number": 122
         }
       }
     ]

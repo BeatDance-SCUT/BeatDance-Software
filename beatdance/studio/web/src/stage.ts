@@ -27,7 +27,8 @@ async function connect() {
       if (state.textContent !== label) state.textContent = label;
       stage.dataset.state = data.state;
       if (sport) stage.dataset.sport = sport;
-      tempo.textContent = data.state === "locked" && data.cadence != null ? String(Math.round(data.cadence)) : "—";
+      const showCadence = data.music_active == null ? data.state === "locked" : data.state !== "paused";
+      tempo.textContent = showCadence && data.cadence != null ? String(Math.round(data.cadence)) : "—";
       element("stage-music").hidden = data.music_active == null;
       element("stage-bpm").textContent = data.visual?.bpm == null ? "—" : String(Math.round(data.visual.bpm));
       unit.textContent = sport ? sports[sport].unit : "";
