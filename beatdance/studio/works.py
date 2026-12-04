@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from ..imu_udp import utc_now
 from ..recordings import load_raw_csv
+from .continuous import VERSION as CONTINUOUS_VERSION
 from .guidance import MODE
 from .journal import encode
 from .profiles import DEFAULT_SNAPSHOT, PRESETS, finite, preset_beat, short_text
@@ -162,11 +163,15 @@ def validate_content(body):
 def active_beats(take):
     scheduled = {receipt["seq"] for receipt in take["receipts"] if receipt["kind"] == "scheduled"}
     cutoffs = {receipt["seq"]: receipt for receipt in take["receipts"] if receipt["kind"] == "cutoff"}
-    planned = [event for event in take["events"] if event["kind"] == "beat"]
+    continuous = take.get("snapshot", {}).get("guidance_version") == CONTINUOUS_VERSION
+    superseded = {event["supersedes"] for event in take["events"] if continuous and "supersedes" in event}
+    end = next((event["at_s"] for event in reversed(take["events"])
+                if event["kind"] == "transport" and event["reason"] == "end"), float("inf")) if continuous else float("inf")
+    planned = [event for event in take["events"] if event["kind"] == "beat" and event["seq"] not in superseded]
     beats = []
     for event in planned:
         receipt = cutoffs.get(event["seq"])
-        if event["seq"] not in scheduled or (receipt and receipt.get("cancelled")):
+        if event["seq"] not in scheduled or (receipt and receipt.get("cancelled")) or event["beat"]["target_s"] >= end:
             continue
         beat = event["beat"]
         if receipt:

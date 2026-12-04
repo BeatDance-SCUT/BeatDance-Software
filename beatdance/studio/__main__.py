@@ -139,6 +139,7 @@ class StudioServer(ThreadingHTTPServer):
                 self.live.release(self.live.controller, monotonic())
                 self.live.owner = None
                 self.live.last_id = None
+                self.live.last_clients.clear()
                 self.live.error = None
                 self.live.recent.clear()
                 self.live_access = None
@@ -388,9 +389,6 @@ class StudioHandler(BaseHTTPRequestHandler):
                 server.live_access = access
             if server.live_access != access:
                 raise LookupError
-            if action == "receipts" and (identity(data.get("client")) != server.live_client
-                                         or identity(data.get("id")) not in {live.last_id, live.take.id if live.take else None}):
-                raise LookupError
             if action == "start":
                 sport_id(data.get("sport"))
             if action.startswith("calibrate-") and data.get("sport") == "running":
@@ -566,8 +564,10 @@ class StudioHandler(BaseHTTPRequestHandler):
                 if take:
                     beats, unknown = active_beats(take)
                     confirmed = {beat["target_s"] for beat in beats}
+                    superseded = {event["supersedes"] for event in take["events"] if "supersedes" in event}
                     gaps = [event["beat"]["target_s"] for event in take["events"]
-                            if event["kind"] == "beat" and event["beat"]["target_s"] not in confirmed]
+                            if event["kind"] == "beat" and event["seq"] not in superseded
+                            and event["beat"]["target_s"] not in confirmed]
                     gaps.extend(event.get("target_s", event["at_s"]) for event in take["events"] if event["kind"] == "missed")
                     detail["take"] = {"id": take["id"], "status": take["status"], "duration": take["duration"],
                                       "assessment": take["snapshot"].get("assessment"), "playback": beats,
@@ -654,6 +654,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             return
         live = self.server.live
         last_status = 0.0
+        last_pulse = None
         first = True
         visual = None
         auth_check = 0
@@ -692,12 +693,18 @@ class StudioHandler(BaseHTTPRequestHandler):
                     key, since = current, 0
                 if events:
                     since = events[-1]["seq"]
-                if first or events or status["server_mono"] - last_status >= 0.15:
+                pulse = (status.get("guidance") or {}).get("visual")
+                pulse_key = pulse["seq"] if pulse else None
+                if first or events or pulse_key != last_pulse or status["server_mono"] - last_status >= 0.15:
                     last_status = status["server_mono"]
+                    last_pulse = pulse_key
                     if viewer:
                         guide = status.get("guidance")
-                        sounding = guide.get("output_period_s") is not None if guide else status["state"] == "locked"
-                        if not sounding:
+                        sounding = (guide["visual"] is not None and not status["paused"]
+                                    if guide else status["state"] == "locked")
+                        if guide:
+                            visual = guide["visual"] if sounding else None
+                        elif not sounding:
                             visual = None
                         elif events:
                             for event in events:
@@ -715,6 +722,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                                    "count": status.get("count", 0), "cadence": status.get("cadence"),
                                    "elapsed": max(0, now - status["started_mono"]) if status.get("started_mono") else 0,
                                    "reason": guide.get("reason") if guide else status.get("reason"),
+                                   "music_active": sounding if guide else None,
                                    "muted": status.get("muted", False)}
                     else:
                         payload = {"version": 1, "status": status, "events": events, "backlog": first}

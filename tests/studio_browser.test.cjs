@@ -18,6 +18,7 @@ async function udpMotion() {
   await new Promise(resolve => spare.close(resolve));
   let seq = 0, quiet = false, running = false, streaming = true;
   const began = performance.now();
+  let deviceBegan = began;
   const send = () => {
     if (!streaming) return;
     const elapsed = performance.now() - began;
@@ -27,11 +28,13 @@ async function udpMotion() {
     const az = quiet ? 1 : running ? (60 < stride && stride < 130 ? 4.6 : 1) : 1.35 + .95 * Math.cos(phase);
     const gx = quiet || running ? 0 : 200 * Math.sin(phase);
     const gy = quiet ? 0 : running ? 135 * Math.sin(elapsed * Math.PI * 2 / 720) : 56 * Math.cos(phase);
-    socket.send(JSON.stringify({v: 1, seq, t_us: Math.round(elapsed * 1000), ax, ay: 0, az, gx, gy, gz: 0}), port, "127.0.0.1");
+    socket.send(JSON.stringify({v: 1, seq, t_us: Math.round((performance.now() - deviceBegan) * 1000),
+      ax, ay: 0, az, gx, gy, gz: 0}), port, "127.0.0.1");
     seq += 1;
   };
   const timer = setInterval(send, 15);
   return {port, running: () => {running = true;}, quiet: enabled => {quiet = enabled;},
+    restart: () => {seq = 0; deviceBegan = performance.now();},
     streaming: enabled => {streaming = enabled;},
     stop: () => {clearInterval(timer); socket.close();}};
 }
@@ -52,6 +55,22 @@ test("Studio movement workspace: private navigation, device flow, review, and mu
   const errors = page => page.on("pageerror", error => pageErrors.push(error.message));
   const page = await context.newPage();
   errors(page);
+  const trackKicks = () => {
+    window.liveKicks = [];
+    const create = AudioContext.prototype.createBufferSource;
+    AudioContext.prototype.createBufferSource = function () {
+      const node = create.call(this);
+      const start = node.start.bind(node);
+      node.start = (when, ...args) => {
+        if (Math.abs((node.buffer?.duration ?? 0) - .18) < .001) {
+          window.liveKicks.push(when);
+          window.liveContext = this;
+        }
+        return start(when, ...args);
+      };
+      return node;
+    };
+  };
   const output = process.env.BEATDANCE_TEST_OUTPUT;
   if (output) await fs.mkdir(output, {recursive: true});
   const checkDownload = async (selector, extension, prefix) => {
@@ -260,6 +279,7 @@ test("Studio movement workspace: private navigation, device flow, review, and mu
     await secondPage.locator('[name="variant"][value="motion"]').check();
     await secondPage.locator("#play:not([disabled])").waitFor();
 
+    await secondPage.addInitScript(trackKicks);
     await secondPage.goto(base + "/live?sport=jump-rope&device=1");
     await secondPage.locator("#bind").fill("127.0.0.1");
     await secondPage.locator("#port").fill(String(source.port));
@@ -267,8 +287,9 @@ test("Studio movement workspace: private navigation, device flow, review, and mu
     await secondPage.locator("#claim").click();
     assert.equal(await secondPage.locator("#rope-mode").inputValue(), "personal-guide");
     await secondPage.locator("#start-take").press("Enter");
-    await waitText(secondPage, "#motion-status", "正在听你的节奏");
-    await secondPage.waitForFunction(() => /^11[0-4]$/.test(document.querySelector("#live-tempo").textContent));
+    await waitText(secondPage, "#motion-status", "正在听你的起始节奏");
+    await waitText(secondPage, "#motion-status", "音乐播放中");
+    await secondPage.waitForFunction(() => window.liveKicks.length >= 2);
     if (output) {
       await secondPage.screenshot({path: path.join(output, "guided-live.png"), animations: "disabled"});
       await secondPage.setViewportSize({width: 320, height: 720});
@@ -276,40 +297,121 @@ test("Studio movement workspace: private navigation, device flow, review, and mu
       await secondPage.screenshot({path: path.join(output, "guided-live-mobile.png"), fullPage: true, animations: "disabled"});
       await secondPage.setViewportSize({width: 1360, height: 880});
     }
+    await secondPage.locator(".activity-options summary").click();
+    const [guideStage] = await Promise.all([secondPage.waitForEvent("popup"), secondPage.locator("#project").click()]);
+    await waitText(guideStage, "#stage-state", "音乐播放中");
+    source.quiet(true);
+    await waitText(secondPage, "#motion-status", "音乐继续，准备好就跟下一拍");
+    const quietKicks = await secondPage.evaluate(() => window.liveKicks.length);
+    await delay(2100);
+    assert.ok(await secondPage.evaluate(n => window.liveKicks.length >= n + 3, quietKicks));
+    source.quiet(false);
+    await waitText(secondPage, "#motion-status", "音乐播放中");
+    source.streaming(false);
+    await waitText(secondPage, "#motion-status", "腕带信号中断，音乐继续");
+    await waitText(guideStage, "#stage-state", "腕带信号中断，音乐继续");
+    const gapCount = await secondPage.locator("#live-count").textContent();
+    const gapStart = await secondPage.evaluate(() => window.liveKicks.length);
+    const lamp = () => guideStage.locator("#stage-lamps .active").evaluate(el => [...el.parentNode.children].indexOf(el));
+    const beforeGapLamp = await lamp();
+    await guideStage.waitForFunction(before => [...document.querySelector("#stage-lamps").children]
+      .findIndex(el => el.classList.contains("active")) !== before, beforeGapLamp);
+    await delay(8000);
+    assert.equal(await secondPage.locator("#live-count").textContent(), gapCount);
+    assert.equal(await secondPage.locator("#live-tempo").textContent(), "—");
+    assert.match(await secondPage.locator("#guide-output").textContent(), /^11[0-4]$/);
+    const gapKicks = await secondPage.evaluate(n => window.liveKicks.slice(n), gapStart);
+    assert.ok(gapKicks.length >= 14, String(gapKicks.length));
+    for (let i = 1; i < gapKicks.length; i++) assert.ok(Math.abs(gapKicks[i] - gapKicks[i - 1] - 60 / 112) < .025);
+    source.restart();
+    source.streaming(true);
+    await waitText(secondPage, "#motion-status", "音乐播放中");
+    await secondPage.locator("#resync-take").click();
+    await delay(2300);
     await secondPage.locator("#mute-take").click();
     await waitText(secondPage, "#motion-status", "静音");
     const beforeMute = await secondPage.locator("#live-count").textContent();
     await secondPage.waitForFunction(before => document.querySelector("#live-count").textContent !== before, beforeMute);
     await delay(650);
     await secondPage.locator("#mute-take").click();
+    await delay(1100);
     await secondPage.locator("#pause-take").press("Enter");
     await waitText(secondPage, "#motion-status", "已暂停");
-    assert.equal(await secondPage.locator("#guide-output").textContent(), "—");
+    const pausedKicks = await secondPage.evaluate(() => window.liveKicks.length);
     await delay(650);
+    assert.equal(await secondPage.evaluate(() => window.liveKicks.length), pausedKicks);
     await secondPage.locator("#pause-take").click();
-    await secondPage.waitForFunction(() => /^11[0-4]$/.test(document.querySelector("#live-tempo").textContent));
-    source.streaming(false);
-    await waitText(secondPage, "#motion-status", "信号中断");
-    source.streaming(true);
-    await secondPage.waitForFunction(() => /^11[0-4]$/.test(document.querySelector("#live-tempo").textContent));
-    await secondPage.locator("#resync-take").click();
-    await waitText(secondPage, "#guide-output", "—");
-    await secondPage.waitForFunction(() => /^11[0-4]$/.test(document.querySelector("#live-tempo").textContent));
+    await secondPage.waitForFunction(n => window.liveKicks.length > n, pausedKicks);
+    await secondPage.waitForFunction(n => window.liveContext.currentTime >= window.liveKicks[n] + .08, pausedKicks);
+    await secondPage.evaluate(() => window.liveContext.suspend());
+    await waitText(secondPage, "#motion-status", "播放器中断");
+    await delay(850);
+    await secondPage.locator("#enable-resume").click();
+    await waitText(secondPage, "#motion-status", "音乐播放中");
+    const successor = await secondAccount.newPage();
+    errors(successor);
+    await successor.addInitScript(trackKicks);
+    await successor.goto(base + "/live?sport=jump-rope");
+    await waitText(successor, "#motion-status", "设备使用中");
+    assert.equal(await successor.evaluate(() => window.liveKicks.length), 0);
+    // Navigate the original tab away to exercise pagehide and the server-side lease.
+    await secondPage.goto(base + "/records");
+    await successor.locator("#enable-resume:visible:not(:disabled)").press("Enter");
+    await successor.waitForFunction(() => window.liveKicks.length >= 2);
     await delay(1000);
-    await secondPage.reload();
-    await secondPage.locator("#enable-resume:visible:not(:disabled)").press("Enter");
-    await secondPage.waitForFunction(() => /^11[0-4]$/.test(document.querySelector("#live-tempo").textContent));
-    await delay(1000);
-    await secondPage.locator("#end-take").press("Enter");
+    await successor.locator("#end-take").press("Enter");
+    await successor.waitForURL(/\/review\?id=/);
+    await secondPage.goto(successor.url());
     await secondPage.waitForURL(/\/review\?id=/);
     await secondPage.locator("#review-content").waitFor({state: "visible"});
     const reviewId = new URL(secondPage.url()).searchParams.get("id");
     const guided = await (await secondAccount.request.get(base + "/api/takes/" + reviewId)).json();
     assert.equal(guided.snapshot.mode, "personal-guide");
+    assert.equal(guided.snapshot.guidance_version, "rope-guide-v2");
     assert.ok(guided.receipts.some(item => item.kind === "scheduled"));
     assert.ok(guided.receipts.some(item => item.reason === "muted"));
     const reasons = guided.events.flatMap(item => item.kind === "guidance" ? [item.guidance.reason] : []);
-    for (const reason of ["entry", "signal_gap", "reentry", "pause", "resync"]) assert.ok(reasons.includes(reason), reason);
+    for (const reason of ["entry", "motion_stopped", "signal_gap", "device_restart", "accent_next_bar"])
+      assert.ok(reasons.includes(reason), reason);
+    const player = guided.events.filter(item => item.kind === "transport");
+    for (const reason of ["pause", "resume", "audio_suspended", "audio_resumed", "controller_disconnected", "controller_reconnected"])
+      assert.ok(player.some(item => item.reason === reason), reason);
+    const muteEdges = guided.events.filter(item => item.kind === "mute");
+    const steadyGrid = guided.events.filter(item => item.kind === "beat" && item.beat.epoch === 0);
+    const origin = steadyGrid[0].beat.target_s;
+    const period = 60 / steadyGrid[0].beat.drum_bpm;
+    for (const item of steadyGrid)
+      assert.ok(Math.abs(item.beat.target_s - (origin + (item.beat.number - 1) * period)) < 1e-8);
+    const detail = await (await secondAccount.request.get(base + "/api/records/" + reviewId)).json();
+    const guide = detail.take.guide;
+    const gap = guide.spans.find(item => item.state === "signal_gap");
+    const played = guide.beats.filter(beat => beat.time_s >= gap.start_s && beat.time_s < gap.end_s);
+    assert.ok(played.length >= 14);
+    assert.ok(played.every(beat => beat.status === "scheduled"), JSON.stringify(played));
+    for (let i = 1; i < played.length; i++) assert.equal(played[i].number, played[i - 1].number + 1);
+    assert.ok(guide.spans.some(span => span.state === "motion_stopped"));
+    assert.ok(guide.spans.some(span => span.state === "player_interrupted"));
+    assert.ok(detail.take.playback.every(beat => beat.target_s < muteEdges[0].at_s || beat.target_s >= muteEdges[1].at_s));
+    const paused = guide.spans.find(span => span.state === "paused");
+    const beforePause = detail.take.playback.findLast(beat => beat.target_s < paused.start_s);
+    const afterPause = detail.take.playback.find(beat => beat.target_s >= paused.end_s);
+    assert.equal(afterPause.number, beforePause.number + 1);
+    const duplicateOnset = detail.take.playback.find((beat, i, all) => i && beat.target_s - all[i - 1].target_s < .20);
+    assert.equal(duplicateOnset, undefined);
+    const [wav] = await Promise.all([secondPage.waitForEvent("download"), secondPage.locator("#review-wav").click()]);
+    const wave = await fs.readFile(await wav.path());
+    const rate = wave.readUInt32LE(24);
+    const peak = (at, duration) => {
+      let max = 0;
+      for (let i = Math.round(at * rate); i < Math.round((at + duration) * rate); i++)
+        max = Math.max(max, Math.abs(wave.readInt16LE(44 + i * 2)));
+      return max;
+    };
+    for (const beat of played) {
+      assert.ok(peak(beat.time_s, .045) > 5000, "kick transient is audible in the rendered WAV");
+      assert.ok(peak(beat.time_s + .08, .045) < peak(beat.time_s, .045), "kick peaks near its planned onset");
+    }
+    console.log("UDP blackout:", played.length, "consecutive main pulses with receipts and WAV transients");
     await secondPage.locator("#review-focus").click();
     const selected = new URL(secondPage.url()).searchParams.get("t");
     assert.ok(Number(selected) > 0);
@@ -334,7 +436,7 @@ test("Studio movement workspace: private navigation, device flow, review, and mu
     const records = await (await secondAccount.request.get(base + "/api/rhythms?sport=jump-rope")).json();
     assert.deepEqual(records.map(row => row.id), [reviewId]);
     const portrait = await (await secondAccount.request.get(base + "/api/rhythms/" + reviewId)).json();
-    assert.equal(portrait.guidance, "rope-guide-v1");
+    assert.equal(portrait.guidance, "rope-guide-v2");
 
     await secondPage.locator("#review-edit").click();
     await waitText(secondPage, "#work-meta", "现场版");

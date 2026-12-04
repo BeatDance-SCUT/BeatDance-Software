@@ -37,6 +37,8 @@ export interface Beat {
   drum_bpm: number;
   brightness: number;
   gyro_dps: number | null;
+  number?: number;
+  epoch?: number;
   cutoff_s?: number;
   notes: DrumNote[];
   section?: "intro" | "resume" | "theme";
@@ -312,7 +314,7 @@ export class LiveAudio {
     bus.gain.linearRampToValueAtTime(0, now + .018);
     const stopped = [...this.scheduled].flatMap(([seq, group]) => {
       if (group.end <= now) return [];
-      group.nodes.forEach(node => node.stop(now + .018));
+      group.nodes.forEach(node => node.stop(group.at >= now ? now : now + .018));
       return [{seq, cancelled: group.at >= now}];
     });
     this.scheduled.clear();

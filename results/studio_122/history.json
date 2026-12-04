@@ -1,0 +1,398 @@
+{
+  "version": "rope-guide-v2",
+  "parameters": {
+    "bars_per_phrase": 4,
+    "coverage": 0.75,
+    "entry_difference": 0.05,
+    "exit_difference": 0.025,
+    "stable_spread": 0.055,
+    "consistent_intervals": 0.85,
+    "evidence_phrases": 2,
+    "bpm_per_bar": 2.0,
+    "reversal_phrases": 2
+  },
+  "source": "Separate recorded sessions scored after freezing rope-guide-v1. Manual wrist impact proxy annotations on the raw IMU clock; no synchronized foot-contact video or loudspeaker audio.",
+  "participants": [
+    {
+      "participant": "1",
+      "capture": "2026-11-04/130348_246547_2b961619",
+      "raw_sha256": "54103040ad791efc70f0b406293f1277bd8c6de426e1a8bef607566e85e58afc",
+      "window_s": [
+        29.8,
+        45.2
+      ],
+      "initial": {
+        "period_s": 0.38496086231233156,
+        "bpm": 155.86,
+        "fitted_period_s": 0.3849655118722808,
+        "spread_s": 0.00326507558554745,
+        "intervals": 9,
+        "at_s": 12.720001,
+        "origin_s": 13.05633389130377,
+        "number": 1
+      },
+      "versions": {
+        "adaptive": {
+          "pulses": 39,
+          "sections": [
+            {
+              "kind": "steady",
+              "bounds_s": [
+                29.95,
+                34.4
+              ],
+              "marked_wrist_proxies": 10,
+              "pulses": 12
+            },
+            {
+              "kind": "rest",
+              "bounds_s": [
+                39.68,
+                44.9
+              ],
+              "marked_wrist_proxies": 0,
+              "pulses": 13
+            }
+          ],
+          "rejoins": []
+        },
+        "fixed": {
+          "pulses": 40,
+          "sections": [
+            {
+              "kind": "steady",
+              "bounds_s": [
+                29.95,
+                34.4
+              ],
+              "marked_wrist_proxies": 10,
+              "pulses": 12
+            },
+            {
+              "kind": "rest",
+              "bounds_s": [
+                39.68,
+                44.9
+              ],
+              "marked_wrist_proxies": 0,
+              "pulses": 13
+            }
+          ],
+          "rejoins": []
+        }
+      }
+    },
+    {
+      "participant": "xcy",
+      "capture": "2026-11-16/093442_353024_fca92f01",
+      "raw_sha256": "84e93e2dfb1c0ffee35b7fec6a2a1214f3ca5be749c2e88eb0b36c5bc397b55b",
+      "window_s": [
+        11.2,
+        30.0
+      ],
+      "initial": {
+        "period_s": 0.38694698826260804,
+        "bpm": 155.06,
+        "fitted_period_s": 0.3869490078326763,
+        "spread_s": 0.024153954269433342,
+        "intervals": 9,
+        "at_s": 19.76,
+        "origin_s": 20.113035213004455,
+        "number": 1
+      },
+      "versions": {
+        "adaptive": {
+          "pulses": 26,
+          "sections": [
+            {
+              "kind": "startup",
+              "bounds_s": [
+                12.25,
+                15.34
+              ],
+              "marked_wrist_proxies": 7,
+              "pulses": 0
+            },
+            {
+              "kind": "speed-up",
+              "bounds_s": [
+                15.35,
+                17.71
+              ],
+              "marked_wrist_proxies": 6,
+              "pulses": 0
+            },
+            {
+              "kind": "steady",
+              "bounds_s": [
+                17.72,
+                20.39
+              ],
+              "marked_wrist_proxies": 8,
+              "pulses": 1
+            },
+            {
+              "kind": "rest",
+              "bounds_s": [
+                22.5,
+                24.7
+              ],
+              "marked_wrist_proxies": 0,
+              "pulses": 5
+            },
+            {
+              "kind": "reentry",
+              "bounds_s": [
+                27.1,
+                29.09
+              ],
+              "marked_wrist_proxies": 7,
+              "pulses": 5
+            }
+          ],
+          "rejoins": [
+            {
+              "start_s": 27.1,
+              "end_s": null,
+              "beats_to_return": null,
+              "verified": false,
+              "basis": "wrist proxy vs offline plan"
+            }
+          ]
+        },
+        "fixed": {
+          "pulses": 26,
+          "sections": [
+            {
+              "kind": "startup",
+              "bounds_s": [
+                12.25,
+                15.34
+              ],
+              "marked_wrist_proxies": 7,
+              "pulses": 0
+            },
+            {
+              "kind": "speed-up",
+              "bounds_s": [
+                15.35,
+                17.71
+              ],
+              "marked_wrist_proxies": 6,
+              "pulses": 0
+            },
+            {
+              "kind": "steady",
+              "bounds_s": [
+                17.72,
+                20.39
+              ],
+              "marked_wrist_proxies": 8,
+              "pulses": 1
+            },
+            {
+              "kind": "rest",
+              "bounds_s": [
+                22.5,
+                24.7
+              ],
+              "marked_wrist_proxies": 0,
+              "pulses": 5
+            },
+            {
+              "kind": "reentry",
+              "bounds_s": [
+                27.1,
+                29.09
+              ],
+              "marked_wrist_proxies": 7,
+              "pulses": 5
+            }
+          ],
+          "rejoins": [
+            {
+              "start_s": 27.1,
+              "end_s": null,
+              "beats_to_return": null,
+              "verified": false,
+              "basis": "wrist proxy vs offline plan"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "participant": "hzx",
+      "capture": "2026-11-16/095611_637082_2b708648",
+      "raw_sha256": "e2cb0b293cb43dbb73b92d3246c01fa568878d43d74a9d57ffd8d2363da29856",
+      "window_s": [
+        19.4,
+        39.9
+      ],
+      "initial": {
+        "period_s": 0.39192631785224374,
+        "bpm": 153.09,
+        "fitted_period_s": 0.3919388955328813,
+        "spread_s": 0.016344039476681615,
+        "intervals": 9,
+        "at_s": 27.04,
+        "origin_s": 27.431803296123228,
+        "number": 1
+      },
+      "versions": {
+        "adaptive": {
+          "pulses": 32,
+          "sections": [
+            {
+              "kind": "startup",
+              "bounds_s": [
+                20.83,
+                23.67
+              ],
+              "marked_wrist_proxies": 8,
+              "pulses": 0
+            },
+            {
+              "kind": "steady",
+              "bounds_s": [
+                23.68,
+                26.85
+              ],
+              "marked_wrist_proxies": 9,
+              "pulses": 0
+            }
+          ],
+          "rejoins": []
+        },
+        "fixed": {
+          "pulses": 32,
+          "sections": [
+            {
+              "kind": "startup",
+              "bounds_s": [
+                20.83,
+                23.67
+              ],
+              "marked_wrist_proxies": 8,
+              "pulses": 0
+            },
+            {
+              "kind": "steady",
+              "bounds_s": [
+                23.68,
+                26.85
+              ],
+              "marked_wrist_proxies": 9,
+              "pulses": 0
+            }
+          ],
+          "rejoins": []
+        }
+      }
+    }
+  ],
+  "historical_slowdown": {
+    "capture": "2026-11-16/092154_775033_74223688",
+    "raw_sha256": "7f29cfc14305b81a53877e49c50552e596b072de316a93dc977538ba0f2ee391",
+    "changes": [
+      {
+        "at_s": 99.375,
+        "reason": "change_start",
+        "start_s": 99.55823802885163,
+        "from_bpm": 125.32,
+        "to_bpm": 103.94,
+        "first_number": 85,
+        "last_number": 128,
+        "evidence": [
+          {
+            "start_s": 82.32236187181365,
+            "end_s": 89.98275127494165,
+            "first_number": 49,
+            "last_number": 64,
+            "reference_bpm": 125.32,
+            "observed_bpm": 106.75639303813485,
+            "coverage": 0.9810562010861046,
+            "spread_s": 0.011356745150038705,
+            "consistent": 1.0,
+            "qualified": true,
+            "direction": -1
+          },
+          {
+            "start_s": 89.98275127494165,
+            "end_s": 97.64314067806964,
+            "first_number": 65,
+            "last_number": 80,
+            "reference_bpm": 125.32,
+            "observed_bpm": 101.13286063721762,
+            "coverage": 0.9812528129140539,
+            "spread_s": 0.026179151058713046,
+            "consistent": 1.0,
+            "qualified": true,
+            "direction": -1
+          }
+        ],
+        "elapsed_from_first_evidence_s": 17.23587615703798,
+        "planned_target_at_s": null,
+        "outcome": {
+          "at_s": 116.44,
+          "reason": "change_hold",
+          "bpm": 108.32,
+          "number": 119
+        }
+      }
+    ]
+  },
+  "synthetic_demo": {
+    "changes": [
+      {
+        "at_s": 40.8,
+        "reason": "change_start",
+        "start_s": 40.99854865097937,
+        "from_bpm": 120.0,
+        "to_bpm": 110.0,
+        "first_number": 69,
+        "last_number": 89,
+        "evidence": [
+          {
+            "start_s": 22.998548650979377,
+            "end_s": 30.998548650979377,
+            "first_number": 33,
+            "last_number": 48,
+            "reference_bpm": 120.0,
+            "observed_bpm": 109.99852927129572,
+            "coverage": 1.0,
+            "spread_s": 4.0596334404341405e-05,
+            "consistent": 1.0,
+            "qualified": true,
+            "direction": -1
+          },
+          {
+            "start_s": 30.998548650979377,
+            "end_s": 38.99854865097937,
+            "first_number": 49,
+            "last_number": 64,
+            "reference_bpm": 120.0,
+            "observed_bpm": 109.99852927129645,
+            "coverage": 0.9658159161210804,
+            "spread_s": 1.454361276387317e-05,
+            "consistent": 1.0,
+            "qualified": true,
+            "direction": -1
+          }
+        ],
+        "elapsed_from_first_evidence_s": 17.999999999999996,
+        "planned_target_at_s": 51.417219617341324,
+        "outcome": {
+          "at_s": 50.675,
+          "reason": "change_settled",
+          "bpm": 110.0,
+          "number": 89
+        }
+      }
+    ]
+  },
+  "observations": {
+    "subjective_difficulty": null,
+    "synchronized_acoustic_output": null
+  }
+}

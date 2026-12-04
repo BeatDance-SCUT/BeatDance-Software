@@ -264,6 +264,10 @@ class Records:
                     state = ("pause" if item["state"] == "paused" else
                              "gap" if reason in {"device_restart", "signal_gap"} else "uncertain")
                     breaks.append((item["at_s"], state))
+                elif item["kind"] == "guidance" and item["guidance"].get("axis") == "motion":
+                    reason = item["guidance"]["reason"]
+                    state = {"signal_gap": "gap", "device_restart": "gap", "motion_paused": "pause"}.get(reason, "uncertain")
+                    breaks.append((item["at_s"], state))
         if not events and row["capture"] and row["origin"] != "live":
             try:
                 path = self.materials.store.capture_path(row["capture"]) / "imu_raw.csv"

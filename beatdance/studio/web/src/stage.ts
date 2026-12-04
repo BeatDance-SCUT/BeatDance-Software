@@ -11,7 +11,7 @@ const state = element("stage-state");
 const tempo = element("stage-tempo");
 const unit = element("stage-unit");
 const lamps = [...element("stage-lamps").children];
-let last: number | undefined;
+let last: number | string | undefined;
 
 async function connect() {
   try {
@@ -28,6 +28,8 @@ async function connect() {
       stage.dataset.state = data.state;
       if (sport) stage.dataset.sport = sport;
       tempo.textContent = data.state === "locked" && data.cadence != null ? String(Math.round(data.cadence)) : "—";
+      element("stage-music").hidden = data.music_active == null;
+      element("stage-bpm").textContent = data.visual?.bpm == null ? "—" : String(Math.round(data.visual.bpm));
       unit.textContent = sport ? sports[sport].unit : "";
       element("stage-sport").textContent = sport ? sports[sport].name : "只读投屏";
       element("stage-count").textContent = sport ? String(data.count) : "—";
@@ -58,6 +60,7 @@ function reconnect() {
   element("stage-elapsed").textContent = "—";
   element("stage-sport").textContent = "只读投屏";
   element("stage-count-unit").textContent = "";
+  element("stage-music").hidden = true;
   delete stage.dataset.sport;
   element("jump-print").hidden = runCanvas.hidden = true;
   lamps.forEach(lamp => lamp.classList.remove("active"));

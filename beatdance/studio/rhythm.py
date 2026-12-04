@@ -9,6 +9,7 @@ import numpy as np
 
 from ..counting import AXES, new_counter
 from ..waveform import MAX_PERIOD, MIN_PERIOD
+from .continuous import ContinuousGuide, PARAMETERS as CONTINUOUS_PARAMETERS, VERSION as CONTINUOUS_VERSION
 from .guidance import MODE, PARAMETERS, VERSION as GUIDE_VERSION, PersonalGuide, guide_orchestration
 from .song import SONG, pitched_beat
 
@@ -156,6 +157,7 @@ class RhythmReplay:
         self.state = None
         self.crossing = None
         self.quiet_since = None
+        self.quiet_motion = False
         self.period = None
         self.gyro = None
         self.finished = False
@@ -271,6 +273,7 @@ class RhythmReplay:
         gyro = hypot(*sample.axes[3:])
         self.gyro_samples.append((self.now, gyro))
         missing_evidence = (self.guard or self.guide is not None) and self.missing_motion_evidence(sample.axes, gyro)
+        self.quiet_motion = missing_evidence
         while self.gyro_samples[0][0] < self.now - 2 * MAX_PERIOD:
             self.gyro_samples.popleft()
         for hop in self.counter.last_hops:
@@ -337,4 +340,71 @@ def arrange(samples, **options):
         result["guidance"] = {"version": GUIDE_VERSION, "parameters": asdict(PARAMETERS), "initial": guide.initial,
                               "actions": guide.actions, "decisions": guide.decisions,
                               "clock": {"timeline": "device_elapsed", "acknowledgements": "unknown"}}
+    return result
+
+
+def arrange_continuous(samples):
+    """Replay the detector and both score clocks on one recording timeline."""
+    replay = RhythmReplay(guard=True)
+    adaptive, fixed = ContinuousGuide(), ContinuousGuide(adaptive=False)
+    scores = {MODE: [], "fixed-tempo": []}
+    missed = {MODE: [], "fixed-tempo": []}
+    clocks = {MODE: adaptive, "fixed-tempo": fixed}
+    actions = []
+    tick = 0
+    gyro, brightness = None, FIXED_BRIGHTNESS
+
+    def advance(until):
+        nonlocal tick
+        while tick / 40 <= until + EPSILON:
+            now = tick / 40
+            for mode, clock in clocks.items():
+                for beat, late in clock.tick(now, gyro=gyro, brightness=brightness):
+                    (missed if late else scores)[mode].append({**beat, "span": 0})
+            tick += 1
+
+    for sample in samples:
+        previous = replay.previous
+        old = replay.now
+        before = len(replay.confirmations)
+        replay.push(sample)
+        now = replay.now
+        if previous is not None and len(replay.spans) > 1 and replay.spans[-1]["samples"] == 1:
+            boundary = min(now, old + replay.max_gap)
+            advance(boundary - EPSILON * 2)
+            reason = "device_restart" if sample.segment != previous.segment else "signal_gap"
+            for clock in clocks.values():
+                clock.break_motion(boundary, reason)
+        advance(now - EPSILON * 2)
+        rows = replay.confirmations[before:]
+        for event in rows:
+            eligible = len(rows) == 1 and event["span"] == replay.spans[-1]["id"]
+            action = adaptive.observe(event, now, eligible=eligible)
+            fixed.observe(event, now, eligible=eligible)
+            actions.append({**event, **action})
+        for clock in clocks.values():
+            if clock.activity in {"signal_gap", "device_restart"}:
+                clock.set_activity(now, "receiving")
+            clock.motion_tick(now, quiet=replay.quiet_motion)
+        if replay.gyro is not None and adaptive.activity == "moving":
+            gyro = replay.gyro
+            low, high = GYRO_ANCHORS
+            brightness = float(np.clip((gyro - low) / (high - low), 0, 1))
+        advance(now)
+    result = replay.finish()
+    for mode, beats in scores.items():
+        for beat in reversed(beats):
+            if beat["target_s"] >= replay.now:
+                beat["cancelled_s"] = replay.now
+            elif beat["target_s"] + 60 / beat["drum_bpm"] > replay.now:
+                beat["cutoff_s"] = replay.now
+                beat["music"]["cutoff_s"] = replay.now
+                break
+            else:
+                break
+        result["variants"][mode] = beats
+        result["missed"][mode] = missed[mode]
+    result["guidance"] = {"version": CONTINUOUS_VERSION, "parameters": asdict(CONTINUOUS_PARAMETERS),
+                          "initial": adaptive.initial, "actions": actions, "decisions": adaptive.decisions,
+                          "clock": {"timeline": "recording_elapsed", "acknowledgements": "unknown"}}
     return result

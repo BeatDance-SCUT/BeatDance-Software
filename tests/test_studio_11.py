@@ -104,7 +104,7 @@ class Studio11Tests(unittest.TestCase):
             bob.request("/api/works")
         self.assertEqual(unauthed.exception.code, 401)
         self.assertEqual({item["id"] for item in bob.request("/api/materials")["available"]},
-                         {"demo", "demo-guidance", "demo-start-stop", "demo-running"})
+                         {"demo", "demo-continuous", "demo-guidance", "demo-start-stop", "demo-running"})
         alice.authenticate("setup", "admin", code=setup)
         b = bob.authenticate("register", "bob")
         bspace = server.workspace({"id": b["account"]["id"]})

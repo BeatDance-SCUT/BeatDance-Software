@@ -80,12 +80,12 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") void validateSession().catch(() => sessionChanged());
 });
 
-export async function request<T>(url: string, payload?: object): Promise<T> {
+export async function request<T>(url: string, payload?: object, keepalive = false): Promise<T> {
   await openSession();
   const headers = {"X-Studio-Token": token, "Content-Type": "application/json"};
   const signal = revisions.signal;
   const response = await fetch(url, payload === undefined ? {headers, signal}
-    : {method: "POST", headers, signal, body: JSON.stringify(payload)});
+    : {method: "POST", headers, signal, keepalive, body: JSON.stringify(payload)});
   const data = await response.json();
   if (response.status === 401 && (account || privatePage)) sessionChanged();
   if (!response.ok) throw new Error(data.error ?? "无法完成操作。");

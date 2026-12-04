@@ -28,7 +28,7 @@ interface Composition {
   sections?: Array<{at_s: number; section: string}>;
   raw_sha256?: string;
   spans: Array<{rate_hz: number | null}>;
-  guidance?: {decisions: Array<{at_s: number; reason: string}>};
+  guidance?: {version: string; decisions: Array<{at_s: number; reason: string}>};
 }
 interface Materials {
   available: Material[];
@@ -216,8 +216,11 @@ function updateStage(time: number) {
   cursor.style.left = (duration ? time / duration * 100 : 0) + "%";
   scanBand.style.left = cursor.style.left;
   const state = composition?.states.findLast(entry => entry.at_s <= time);
-  const guide = variant === "personal-guide" ? composition?.guidance?.decisions : undefined;
-  const entry = guide?.findLast(item => item.at_s <= time && ["entry", "reentry", "motion_stopped", "gap", "restart", "end_of_recording"].includes(item.reason));
+  const continuous = composition?.guidance?.version === "rope-guide-v2";
+  const guidedVariant = variant === "personal-guide" || continuous && variant === "fixed-tempo";
+  const guide = guidedVariant ? composition?.guidance?.decisions : undefined;
+  const boundaries = continuous ? ["entry"] : ["entry", "reentry", "motion_stopped", "gap", "restart", "end_of_recording"];
+  const entry = guide?.findLast(item => item.at_s <= time && boundaries.includes(item.reason));
   const active = guide ? entry?.reason === "entry" || entry?.reason === "reentry" : state?.state === "locked";
   const beat = active ? audible.findLast(item => item.target_s <= time && item.target_s >= (entry?.at_s ?? state?.at_s ?? 0)) : undefined;
   const struck = beat && !audio.paused && time - beat.target_s < .16 && time < (beat.cutoff_s ?? duration);
@@ -240,8 +243,10 @@ function updateStage(time: number) {
   if (songDetail !== songLabel.textContent) songLabel.textContent = songDetail;
   const stateElement = element("state");
   const interruption = state?.reason === "gap" ? "断流" : state?.reason === "restart" ? "重启" : "";
-  const guideState = guide?.findLast(item => item.at_s <= time);
-  stateElement.textContent = guide ? guideLabel(guideState?.reason ?? "listening")
+  const guideState = guide?.findLast(item => item.at_s <= time && item.reason !== "phrase"
+    && (variant !== "fixed-tempo" || !item.reason.startsWith("change_")));
+  stateElement.textContent = guide ? continuous && active && guideState?.reason === "motion_stopped"
+    ? "音乐继续，准备好就跟下一拍" : guideLabel(guideState?.reason ?? "listening")
     : state ? [lockLabels[state.state], interruption].filter(Boolean).join(" · ") : "等待素材";
   stateElement.dataset.lock = guide ? active ? "locked" : "seeking" : state?.state || "";
   element("tempo").textContent = beat ? String(Math.round(beat.drum_bpm)) : "—";
@@ -396,7 +401,8 @@ async function loadComposition(keepPosition = false) {
       return button;
     }));
     cueButtons.hidden = !displayedMarkers.length;
-    if (!composition.variants[variant]) variant = "motion";
+    if (composition.guidance?.version === "rope-guide-v2") variant = "personal-guide";
+    else if (!composition.variants[variant]) variant = "motion";
     for (const radio of radios) {
       const offered = Boolean(composition.variants[radio.value as Variant]);
       radio.closest("label")!.hidden = !offered;

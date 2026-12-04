@@ -20,7 +20,7 @@ async function main() {
       const plan = JSON.parse(await fs.readFile(path.join(plans, name), "utf8"));
       const [download] = await Promise.all([page.waitForEvent("download"), page.evaluate(async data => {
         const {renderWav} = await import("/dist/audio.js");
-        const url = URL.createObjectURL(await renderWav(data.beats, data.duration, false));
+        const url = URL.createObjectURL(await renderWav(data.beats, data.duration, data.song ?? false));
         const link = document.createElement("a");
         link.href = url;
         link.download = "guide.wav";

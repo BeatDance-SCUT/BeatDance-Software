@@ -11,9 +11,10 @@ from infra.store import read_json
 from infra.store import Store
 
 from ..recordings import load_raw_csv
+from .continuous import VERSION as CONTINUOUS_VERSION
 from .experiments import ROPE_CANDIDATES
 from .guidance import VERSION as GUIDE_VERSION
-from .rhythm import PRESET, MotionSample, arrange, samples_from_frame
+from .rhythm import PRESET, MotionSample, arrange, arrange_continuous, samples_from_frame
 from .running import RUNNING_CANDIDATES, running_demo
 from .sport import legacy_sport
 
@@ -22,6 +23,7 @@ DEFAULT_ALGORITHM = PRESET
 ARRANGEMENT_ALGORITHMS = {
     DEFAULT_ALGORITHM: ("动作跟拍编曲 v1", arrange),
     GUIDE_VERSION: ("个人节律引导 v1 · 双版对照", partial(arrange, guidance=True)),
+    CONTINUOUS_VERSION: ("个人节律引导 · 连续音乐", arrange_continuous),
     **ROPE_CANDIDATES,
     **RUNNING_CANDIDATES,
 }
@@ -58,7 +60,14 @@ GUIDE_DEMO = {
         (0, "自然起跳"), (6.5, "单次慢拍"), (8.5, "持续加速"), (15, "单次漏检"),
         (16.45, "停跳"), (19.4, "重新入拍"))],
 }
-DEMOS = (DEMO, GUIDE_DEMO, STOP_DEMO, RUN_DEMO)
+CONTINUOUS_DEMO = {
+    **DEMO, "id": "demo-continuous", "title": "停跳后跟回下一拍",
+    "activity": "120 跳／分起步 · 停跳四秒 · 110 跳／分持续换速",
+    "default_algorithm": CONTINUOUS_VERSION,
+    "cues": [{"at_s": time, "label": name} for time, name in
+             [(0, "自然起跳"), (10, "停跳四秒"), (14, "复跳"), (24, "持续放慢")]],
+}
+DEMOS = (DEMO, CONTINUOUS_DEMO, GUIDE_DEMO, STOP_DEMO, RUN_DEMO)
 
 
 def guidance_marks():
@@ -118,6 +127,19 @@ def stop_demo_samples():
         yield MotionSample(0, time, (0.16 * sin(phase), 0.0, 1.35 + 0.95 * cos(phase),
                                      200 * sin(phase), 56 * cos(phase), 0.0))
         phase += tau / 25
+
+
+def continuous_demo_samples():
+    phase = 0.
+    for index in range(6400):
+        time = index / 100
+        if 10 <= time < 14:
+            axes = (0., 0., 1., 0., 0., 0.)
+        else:
+            axes = (.16 * sin(phase), 0., 1.35 + .95 * cos(phase),
+                    200 * sin(phase), 56 * cos(phase), 0.)
+            phase += tau * (120 if time < 24 else 110) / 6000
+        yield MotionSample(0, time, axes)
 
 
 class Materials:
@@ -196,6 +218,8 @@ class Materials:
             elif material is GUIDE_DEMO:
                 result = arrange_samples(guidance_demo_samples())
                 result["annotations"] = guidance_marks()
+            elif material is CONTINUOUS_DEMO:
+                result = arrange_samples(continuous_demo_samples())
             else:
                 result = arrange_samples(demo_samples() if material is DEMO else stop_demo_samples())
             return {

@@ -6,6 +6,8 @@ export const guideLabels: Record<string, string> = {
   restart: "设备重启", gap: "采样中断", pause: "已暂停", resume: "正在找新拍点",
   resync: "正在重新找拍", muted: "静音", mute: "静音", unmute: "恢复声音", saved: "演奏结束",
   controller_disconnected: "控制连接中断", end_of_recording: "录制结束", recoverable: "演奏已恢复保存",
+  moving: "音乐播放中", receiving: "准备好就跟下一拍", change_hold: "保持已达到的速度",
+  accent_next_bar: "突出下一小节主拍",
 };
 
 export function guideLabel(reason: string) {

@@ -19,7 +19,8 @@ from ..imu_udp import (
 )
 from ..packet_clock import PacketClock
 from ..running_rhythm import RunningRhythmCounter
-from .guidance import MODE, PARAMETERS, VERSION as GUIDE_VERSION, guide_orchestration
+from .continuous import ContinuousGuide, MIN_LEAD_S, PARAMETERS, VERSION as GUIDE_VERSION
+from .guidance import MODE, PARAMETERS as FIT_PARAMETERS
 from .journal import encode
 from .profiles import (
     PRESETS, CalibrationRun, Profiles, calibration_result, preset_beat, short_text, tone,
@@ -31,6 +32,8 @@ from .sport import SPORTS, sport_id
 LEASE_SECONDS = 4
 RECOVERY_SECONDS = 30
 SOURCE_TIMEOUT = 5
+FIT_FIELDS = ("initial_actions", "window", "min_period_s", "max_period_s", "fresh_s",
+              "initial_spread", "stop_periods", "quiet_s")
 
 
 def identity(value):
@@ -78,9 +81,15 @@ class Take:
         self.snapshot = snapshot
         self.sport = snapshot.get("sport", "jump-rope")
         self.guided = snapshot.get("mode") == MODE
-        self.guide_reference = None
-        self.guide_status = {"reason": "listening"} if self.guided else None
-        self.guide_number = 1
+        self.guide = ContinuousGuide() if self.guided else None
+        self.guide_cursor = 0
+        self.guide_tone = .5
+        self.guide_gyro = None
+        self.player_ready = True
+        self.last_plan = None
+        self.paused_plan = None
+        self.plan_interrupted = False
+        self.clients = set()
         self.muted = False
         self.count = self.arm_count = 0
         self.cadence = self.swing_rate = None
@@ -147,14 +156,7 @@ class Take:
 
     def interrupt(self, now, state, reason):
         if self.guided:
-            if self.replay and self.replay.previous is not None:
-                replay = self.replay
-                before = len(replay.confirmations)
-                replay.log_confirmations(replay.counter.finish(), settled=True)
-                self.publish_confirmations(replay, before, now)
-                self.guide_number = replay.guide.next_number
-            self.guide_status = {"reason": reason, "initial": self.guide_reference}
-            self.event("guidance", now, guidance=self.guide_status)
+            self.break_motion(now, "motion_ended")
         self.replay = None
         self.cadence = self.swing_rate = None
         self.event("cutoff", now, cutoff_mono=now, reason=reason)
@@ -164,33 +166,86 @@ class Take:
     def make_replay(self):
         if self.sport == "running":
             return RunningLiveReplay(self.snapshot["preset"].removeprefix("running-"))
-        replay = RhythmReplay(guard=True, guidance=self.guided, initial_reference=self.guide_reference)
-        if self.guided:
-            replay.guide.next_number = self.guide_number
-        return replay
+        return RhythmReplay(guard=True)
 
     def guide_time(self, local):
         return max(0, self.fit.to_host(local) - self.started)
 
-    def guide_view(self, data):
-        result = {**data, "initial": self.guide_reference}
-        for key in ("at_s", "anchor_s", "phase_anchor_s", "next_s"):
-            if result.get(key) is not None:
-                result[key] = self.guide_time(result[key])
-        return result
-
-    def publish_confirmations(self, replay, before, now):
-        for index in range(before, len(replay.confirmations)):
-            confirmation = replay.confirmations[index]
+    def publish_confirmations(self, replay, before, now, *, eligible=True):
+        confirmations = replay.confirmations[before:]
+        for confirmation in confirmations:
             event_type = confirmation.get("type", "jump")
             self.count += event_type != "arm"
             self.arm_count += event_type == "arm"
+            estimate = self.guide_time(confirmation["estimated_s"])
             evidence = {}
             if self.guided:
-                evidence["guidance"] = self.guide_view(replay.guide.actions[index])
+                evidence["guidance"] = self.guide.observe(
+                    {**confirmation, "estimated_s": estimate}, now - self.started,
+                    eligible=eligible and len(confirmations) == 1 and confirmation["span"] == replay.spans[-1]["id"])
             self.event("confirmation", now, confirmation=confirmation, motion=event_type,
-                       estimate_s=self.guide_time(confirmation["estimated_s"]),
-                       estimate_mono=self.fit.to_host(confirmation["estimated_s"]), **evidence)
+                       estimate_s=estimate, estimate_mono=self.fit.to_host(confirmation["estimated_s"]), **evidence)
+
+    def break_motion(self, now, reason):
+        if self.replay is not None:
+            replay = self.replay
+            before = len(replay.confirmations)
+            replay.log_confirmations(replay.counter.finish(), settled=True)
+            self.publish_confirmations(replay, before, now, eligible=False)
+        self.replay = None
+        self.cadence = None
+        self.guide.break_motion(now - self.started, reason)
+
+    def advance_music(self, now):
+        for beat, missed in self.guide.tick(now - self.started, gyro=self.guide_gyro, brightness=self.guide_tone):
+            start = beat["target_s"]
+            fields = {}
+            if self.paused_plan and beat["number"] == self.paused_plan["beat"]["number"]:
+                fields["supersedes"] = self.paused_plan["seq"]
+                self.paused_plan = None
+            if missed:
+                self.event("missed", now, target_mono=self.started + start, target_s=start,
+                           number=beat["number"], epoch=beat["epoch"], section=0,
+                           beat=beat, reason="service_clock", **fields)
+            else:
+                pattern = PRESETS[self.snapshot["preset"]]["tracks"][beat["beat"] - 1]
+                # A preset can add color and subdivisions. The score always contributes one primary kick.
+                drums = beat["notes"][:1] + [
+                    {"track": track, "velocity": velocity, "offset_beats": offset}
+                    for track, velocity, offset in pattern if track != "kick"]
+                self.plan(now, {**beat, "span": 0, "notes": drums}, **fields)
+        if self.guide.visual and self.state in {"waiting", "seeking"}:
+            self.event("state", now, state="locked", reason="music_started")
+        self.log_guidance(now)
+
+    def plan(self, now, beat, **fields):
+        self.event("beat", now, target_mono=self.started + beat["target_s"], beat=beat, **fields)
+        self.last_plan = self.history[-1]
+        self.plan_interrupted = False
+
+    def future_plan(self, now):
+        if (self.last_plan and not self.pause and not self.plan_interrupted and self.last_plan["target_mono"] > now
+                and self.last_plan["beat"]["epoch"] == self.guide.epoch):
+            return self.last_plan
+
+    def reissue_plan(self, now):
+        plan = self.last_plan
+        if (plan and not self.pause and plan["target_mono"] >= now + MIN_LEAD_S
+                and plan["beat"]["epoch"] == self.guide.epoch):
+            self.plan(now, plan["beat"], supersedes=plan["seq"])
+
+    def log_guidance(self, now):
+        for decision in self.guide.decisions[self.guide_cursor:]:
+            if decision["reason"] == "entry":
+                decision = {**decision, "origin_mono": self.started + decision["origin_s"]}
+            self.event("guidance", now, guidance=decision)
+        self.guide_cursor = len(self.guide.decisions)
+
+    def player(self, now, reason, *, cutoff=False):
+        self.event("transport", now, reason=reason)
+        if cutoff:
+            self.plan_interrupted = True
+            self.event("cutoff", now, cutoff_mono=now, reason=reason)
 
     def push(self, sample, now, sounding):
         clock = self.clock
@@ -206,12 +261,15 @@ class Take:
         device_gap = (self.replay is not None and self.replay.previous is not None
                       and device_s - self.replay.previous.device_s > self.replay.max_gap)
         self.last_sample = now
-        if not sounding or self.pause:
+        if self.pause or not (sounding or self.guided):
             return
         if gap or device_gap or clock.segment != previous_segment:
-            if self.replay is not None:
-                reason = "device_restart" if clock.segment != previous_segment else "signal_gap"
-                self.interrupt(now, "lost", reason)
+            reason = "device_restart" if clock.segment != previous_segment else "signal_gap"
+            if self.replay is not None or self.guided and reason == "device_restart":
+                if self.guided:
+                    self.break_motion(now, reason)
+                else:
+                    self.interrupt(now, "lost", reason)
         if self.replay is None:
             self.segment += 1
             self.replay = self.make_replay()
@@ -220,38 +278,34 @@ class Take:
             self.preset_index = 0
         self.fit.push(device_s - self.map_shift, now)
         replay = self.replay
-        guide = replay.guide if self.guided else None
-        beat_clock = guide.clock if guide else replay.clocks["motion"]
-        previous_decision = len(guide.decisions) if guide else 0
+        beat_clock = replay.clocks["motion"]
         previous_beat = len(beat_clock.beats)
         previous_confirmations = len(replay.confirmations)
         previous_missed = len(beat_clock.missed)
         before = len(replay.states)
         motion = MotionSample(clock.segment, device_s, axes)
-        if guide:
+        replay.push(motion)
+        if self.guided:
             delayed = now - self.fit.to_host(device_s - self.map_shift) > .10
-            replay.push(motion, delayed=delayed)
-        else:
-            replay.push(motion)
+            if self.guide.activity in {"signal_gap", "device_restart"} and not delayed:
+                self.guide.set_activity(now - self.started, "receiving")
+            self.publish_confirmations(replay, previous_confirmations, now, eligible=not delayed)
+            self.guide.motion_tick(now - self.started, quiet=replay.quiet_motion and not delayed)
+            self.cadence = 60 / self.guide.motion_period if self.guide.motion_period else None
+            if replay.gyro is not None and self.guide.activity == "moving" and not delayed:
+                self.guide_gyro = replay.gyro
+                self.guide_tone = tone(self.snapshot, replay.gyro)
+            self.log_guidance(now)
+            return
         for state in replay.states[before:]:
             if state["state"] == "locked" and self.state != "locked":
                 self.preset_index = 0
-            if not guide and state["state"] in {"lost", "seeking"} and self.state == "locked":
+            if state["state"] in {"lost", "seeking"} and self.state == "locked":
                 self.event("cutoff", now, cutoff_mono=now, reason=state["reason"])
                 self.cadence = self.swing_rate = None
             elif state["state"] == "waiting":
                 continue
             self.event("state", now, state=state["state"], reason=state["reason"])
-        if guide:
-            if guide.initial is not None and self.guide_reference is None:
-                self.guide_reference = {**guide.initial, "at_s": self.guide_time(guide.initial["at_s"]),
-                                        "take_segment": self.segment}
-            self.guide_status = self.guide_view(guide.snapshot())
-            self.cadence = 60 / guide.period if guide.period else None
-            for decision in guide.decisions[previous_decision:]:
-                self.event("guidance", now, guidance=self.guide_view(decision))
-                if decision["reason"] == "motion_stopped":
-                    self.event("cutoff", now, cutoff_mono=now, reason="motion_stopped")
         if len(beat_clock.missed) > previous_missed:
             for missed in beat_clock.missed[previous_missed:]:
                 self.event("missed", now, target_mono=self.fit.to_host(missed["target_s"]),
@@ -265,14 +319,8 @@ class Take:
                 self.publish_beat(beat, now)
 
     def publish_beat(self, beat, now):
-        if self.guided:
-            pattern = PRESETS[self.snapshot["preset"]]["tracks"][beat["beat"] - 1]
-            beat = guide_orchestration(beat, [{"track": track, "velocity": velocity, "offset_beats": offset}
-                                             for track, velocity, offset in pattern])
-            beat["brightness"] = tone(self.snapshot, beat["gyro_dps"])
-        else:
-            self.cadence = beat.get("step_spm", beat.get("jump_spm"))
-        if self.sport == "jump-rope" and not self.guided:
+        self.cadence = beat.get("step_spm", beat.get("jump_spm"))
+        if self.sport == "jump-rope":
             beat = preset_beat(self.snapshot, beat, self.preset_index)
         self.preset_index += 1
         if beat is None:
@@ -291,14 +339,15 @@ class Take:
             beat = {**beat, "music": {**music, "notes": [
                 {**note, "start_s": note["start_s"] + shift, "end_s": note["end_s"] + shift}
                 for note in music["notes"]]}}
-        mapping = ({"device_origin_s": self.map_shift, "slope": self.fit.slope,
-                    "offset_mono": self.fit.offset, "jitter_s": self.fit.jitter} if self.guided else None)
-        self.event("beat", now, target_mono=target, mapping=mapping,
-                   beat={**beat, "span": self.segment, "bar": self.bar, "target_s": start,
-                         **({"decided_s": now - self.started} if self.guided else {})})
+        self.event("beat", now, target_mono=target,
+                   beat={**beat, "span": self.segment, "bar": self.bar, "target_s": start})
 
     def finish(self, now, status):
         self.interrupt(now, "ended", status)
+        if self.guided:
+            self.log_guidance(now)
+            self.player(now, "end")
+            self.flush(now)
         self.journal.finish(self.id, status, now - self.started + TAIL)
         self.csv.close()
         self.write_metadata("stopped")
@@ -324,6 +373,7 @@ class LiveStudio:
         self.expires = 0
         self.take = None
         self.last_id = None
+        self.last_clients = set()
         self.error = None
         self.recent = deque(maxlen=2048)
         self.guard = Thread(target=self.watch, daemon=True)
@@ -421,6 +471,7 @@ class LiveStudio:
         if take is None:
             return
         self.last_id = take.id
+        self.last_clients = take.clients
         self.recent.extend(take.history)
         try:
             take.csv.close()
@@ -440,6 +491,7 @@ class LiveStudio:
             raise
         self.recent.extend(take.history)
         self.last_id = take.id
+        self.last_clients = take.clients
         self.take = None
         return take.id
 
@@ -456,11 +508,16 @@ class LiveStudio:
                             self.finish(now, "recoverable")
                         elif now - take.started >= MAX_DURATION:
                             self.finish(now, "saved")
-                        elif (take.replay is not None and take.last_sample is not None
-                              and now - take.last_sample > 0.25):
-                            take.interrupt(now, "lost", "signal_gap")
-                        elif now - take.last_flush >= 0.25:
-                            take.flush(now)
+                        else:
+                            if take.last_sample is not None and now - take.last_sample > 0.25:
+                                if take.guided and not take.pause and take.guide.activity != "signal_gap":
+                                    take.break_motion(now, "signal_gap")
+                                elif not take.guided and take.replay is not None:
+                                    take.interrupt(now, "lost", "signal_gap")
+                            if take.guided:
+                                take.advance_music(now)
+                            if now - take.last_flush >= 0.25:
+                                take.flush(now)
                 except (OSError, ValueError, DatabaseError) as error:
                     self.fail_take(error)
 
@@ -473,7 +530,12 @@ class LiveStudio:
             self.trial = self.trial_rate = None
             if self.take:
                 self.take.disconnect_at = now
-                self.take.interrupt(now, "paused", "controller_disconnected")
+                if self.take.guided:
+                    self.take.player_ready = False
+                    self.take.player(now, "controller_disconnected", cutoff=True)
+                    self.take.flush(now)
+                else:
+                    self.take.interrupt(now, "paused", "controller_disconnected")
 
     def close(self):
         self.stop.set()
@@ -495,15 +557,20 @@ class LiveStudio:
                     self.lease_revision += 1
                 self.controller = client
                 self.expires = now + LEASE_SECONDS
+                if self.take:
+                    self.take.clients.add(client)
                 if self.take and self.take.disconnect_at is not None:
                     self.take.disconnect_at = None
-                    if not self.take.pause:
+                    if self.take.guided:
+                        self.take.player_ready = data.get("audio_ready") is True
+                        self.take.player(now, "controller_reconnected")
+                        if self.take.player_ready:
+                            self.take.player(now, "audio_resumed")
+                            self.take.reissue_plan(now)
+                    elif not self.take.pause:
                         self.take.event("state", now, state="seeking", reason="controller_reconnected")
                 return self.status(client)
             if action == "receipts":
-                # A final batch from the prior tab can arrive after the take ends.
-                if self.controller not in {None, client}:
-                    raise ValueError("演奏控制已交接。")
                 rows = data.get("receipts")
                 if not isinstance(rows, list) or len(rows) > 128:
                     raise ValueError("音频回执格式无效。")
@@ -515,6 +582,10 @@ class LiveStudio:
                        for row in rows):
                     raise ValueError("音频回执格式无效。")
                 key = identity(data.get("id"))
+                allowed = (self.take.clients if self.take and self.take.id == key else
+                           self.last_clients if self.last_id == key else ())
+                if client not in allowed:
+                    raise LookupError
                 self.journal.take(key)
                 if self.take and self.take.id == key:
                     self.take.flush(now)
@@ -611,9 +682,11 @@ class LiveStudio:
                     raise ValueError("请选择适用于该运动的节拍模式。")
                 if mode == MODE:
                     snapshot.update(mode=MODE, guidance_version=GUIDE_VERSION, guidance_parameters=asdict(PARAMETERS),
+                                    entry_parameters={name: getattr(FIT_PARAMETERS, name) for name in FIT_FIELDS},
                                     clocks={"device": "accepted_imu_elapsed", "service": "monotonic",
                                             "audio": "browser_output_timestamp_or_estimated"})
                 self.take = Take(self.journal, self.recordings, key, snapshot, self.owner, now)
+                self.take.clients.add(client)
                 self.trial = self.trial_rate = None
                 self.error = None
             elif action == "end":
@@ -632,16 +705,39 @@ class LiveStudio:
                     raise ValueError("演奏已经结束。")
                 pause = action == "pause"
                 if self.take.pause != pause:
-                    self.take.pause = pause
-                    self.take.interrupt(now, "paused" if pause else "seeking", action)
-            elif action in {"resync", "mute"}:
+                    take = self.take
+                    take.pause = pause
+                    if take.guided:
+                        if pause:
+                            take.guide.pause(now - take.started)
+                            if take.guide.held and take.last_plan and take.guide.held["number"] == take.last_plan["beat"]["number"]:
+                                take.paused_plan = take.last_plan
+                            take.break_motion(now, "motion_paused")
+                        else:
+                            take.guide.resume(now - take.started)
+                        take.player(now, action, cutoff=pause)
+                        take.event("state", now, state="paused" if pause else "seeking", reason=action)
+                        take.log_guidance(now)
+                    else:
+                        take.interrupt(now, "paused" if pause else "seeking", action)
+            elif action in {"resync", "mute", "player"}:
                 take = self.take
                 if not take or take.id != identity(data.get("id")):
                     raise ValueError("演奏已经结束。")
-                if action == "resync":
-                    if not take.guided or take.pause:
-                        raise ValueError("请在个人节律引导演奏中重新找拍。")
-                    take.interrupt(now, "seeking", "resync")
+                if action == "player":
+                    ready = data.get("ready")
+                    if not take.guided or type(ready) is not bool:
+                        raise ValueError("音频状态无效。")
+                    if take.player_ready != ready:
+                        take.player_ready = ready
+                        take.player(now, "audio_resumed" if ready else "audio_suspended", cutoff=not ready)
+                        if ready and not take.muted:
+                            take.reissue_plan(now)
+                elif action == "resync":
+                    if not take.guided or take.pause or not take.guide.initial:
+                        raise ValueError("请在音乐开始后突出下一小节主拍。")
+                    take.guide.accent(now - take.started)
+                    take.log_guidance(now)
                 else:
                     muted = data.get("muted")
                     if type(muted) is not bool:
@@ -650,7 +746,10 @@ class LiveStudio:
                         take.muted = muted
                         take.event("mute", now, muted=muted)
                         if muted:
+                            take.plan_interrupted = True
                             take.event("cutoff", now, cutoff_mono=now, reason="mute")
+                        elif take.guided:
+                            take.reissue_plan(now)
             elif action == "release":
                 self.release(client, now)
             else:
@@ -676,7 +775,10 @@ class LiveStudio:
             "instrument": take.snapshot if take else None,
             "sport": take.sport if take else None, "count": take.count if take else 0,
             "cadence": take.cadence if take else None,
-            "guidance": take.guide_status if take else None, "muted": bool(take and take.muted),
+            "guidance": take.guide.snapshot() if take and take.guided else None,
+            "player_ready": bool(take and take.player_ready),
+            "pending_beat": take.future_plan(now) if take and take.guided and self.controller == client and client else None,
+            "muted": bool(take and take.muted),
             "arm_count": take.arm_count if take else 0, "swing_rate": take.swing_rate if take else None,
             "trial": ({"count": self.trial.step_count,
                        "cadence": self.trial_rate if self.trial.last and now - self.trial.last < .25 else None}

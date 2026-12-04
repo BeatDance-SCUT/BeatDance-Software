@@ -7,6 +7,7 @@ import {type MotionRow} from "./motion-data.js";
 import {account, element, openSession, preferences, ready, request, scopedKey, sessionChanged, timeLabel} from "./local.js";
 
 interface Source {ip: string; gyro_dps: number}
+interface Pulse {seq: string; beat: number; bpm: number; brightness: number}
 interface Status extends InstrumentStatus {
   controller: boolean;
   controller_busy: boolean;
@@ -20,7 +21,9 @@ interface Status extends InstrumentStatus {
   reason?: string;
   paused: boolean;
   muted?: boolean;
-  guidance?: {reason: string; output_period_s?: number; initial?: object; evidence?: number} | null;
+  guidance?: {reason: string; output_period_s?: number; initial?: object; evidence?: number; visual?: Pulse | null} | null;
+  pending_beat?: LiveEvent | null;
+  player_ready?: boolean;
   packets: number;
   jitter_ms: number | null;
   started_mono: number | null;
@@ -96,6 +99,7 @@ let leaving = false;
 let flushing: Promise<void> | undefined;
 let startKey: string | undefined;
 let transportPending = false;
+let stopPending = false;
 let setupPending = false;
 let needsAudio = false;
 let checking = false;
@@ -103,6 +107,11 @@ let homeReady: Readiness | undefined;
 let sampleUrl: string | undefined;
 let searchSince: number | undefined;
 let lastSearching = false;
+let visualPulse: string | undefined;
+let receiptTake = "";
+const sounded = new Set<number>();
+const declined = new Set<number>();
+const pulses = new Map<string, number>();
 let sampleKey = -1;
 let sampleBeats: Beat[] = [];
 let profileLoad: Promise<unknown> | undefined;
@@ -186,29 +195,44 @@ function record(id: string, receipt: Receipt) {
   pending.set(id, rows);
 }
 
-function flushReceipts() {
-  if (flushing) return flushing;
+function flushReceipts(onExit = false) {
+  if (flushing && !onExit) return flushing;
   if (!pending.size) return Promise.resolve();
-  flushing = (async () => {
-    for (const [id, rows] of [...pending]) {
-      pending.delete(id);
+  const batches = [...pending];
+  pending.clear();
+  const sent = (async () => {
+    for (const [id, rows] of batches) {
       try {
-        for (let i = 0; i < rows.length; i += 40) await send("receipts", {id, receipts: rows.slice(i, i + 40)});
+        for (let i = 0; i < rows.length; i += 40) await request("/api/live/receipts",
+          {client, id, receipts: rows.slice(i, i + 40)}, true);
       } catch {
         pending.set(id, [...rows, ...(pending.get(id) ?? [])]);
       }
     }
-  })().finally(() => {flushing = undefined;});
+  })();
+  if (onExit) return sent;
+  flushing = sent.finally(() => {flushing = undefined;});
   return flushing;
 }
 
-function stopAudio(at: number) {
-  showJump();
-  showRun();
-  for (const group of audio?.stop() ?? []) {
-    if (activeAudioId) record(activeAudioId, {...group, at_s: Math.max(0, at), kind: "cutoff"});
+function stopAudio(at: number, clearVisual = !status?.guidance) {
+  if (clearVisual) {
+    showJump();
+    showRun();
+    lights.forEach(light => light.classList.remove("active"));
+    visualPulse = undefined;
   }
-  lights.forEach(light => light.classList.remove("active"));
+  for (const group of audio?.stop() ?? []) {
+    if (activeAudioId && group.seq > 0) record(activeAudioId, {...group, at_s: Math.max(0, at), kind: "cutoff"});
+    if (group.cancelled) for (const [pulse, seq] of pulses) {
+      if (seq === group.seq) pulses.delete(pulse);
+    }
+  }
+}
+
+function takeTime() {
+  if (status?.started_mono == null) return 0;
+  return (offset == null ? status.server_mono : performance.now() / 1000 + offset) - status.started_mono;
 }
 
 function acceptEvent(event: LiveEvent, backlog: boolean) {
@@ -218,23 +242,47 @@ function acceptEvent(event: LiveEvent, backlog: boolean) {
   }
   if (event.seq <= cursor) return;
   cursor = event.seq;
-  if (event.kind === "cutoff" && activeAudioId === event.performance_id) stopAudio(event.at_s);
+  if (!backlog && event.kind === "cutoff" && activeAudioId === event.performance_id) stopAudio(event.at_s);
   if (!event.beat || event.kind !== "beat" || event.target_mono === undefined) return;
   const beat = event.beat;
-  if (!backlog && event.performance_id === status?.id) {
+  if (!backlog && event.performance_id === status?.id && !status.guidance) {
     if (status.sport === "running") showRun(beat.beat, beat.step_spm ?? beat.drum_bpm);
     else showJump(beat.beat, beat.drum_bpm, beat.brightness);
     element<HTMLMeterElement>("live-tone").value = beat.brightness;
     lights.forEach((light, index) => light.classList.toggle("active", index + 1 === beat.beat));
   }
-  if (backlog || !status?.controller || status.id !== event.performance_id) return;
+  if (!backlog && !status?.guidance) schedule(event);
+}
+
+function schedule(event: LiveEvent) {
+  if (!status?.controller || status.id !== event.performance_id || !event.beat || event.target_mono === undefined) return;
+  if (receiptTake !== event.performance_id) {
+    receiptTake = event.performance_id;
+    sounded.clear();
+    declined.clear();
+    pulses.clear();
+  }
+  if (sounded.has(event.seq)) return;
+  const beat = event.beat;
+  const pulse = beat.number == null ? undefined : `${beat.epoch}/${beat.number}`;
+  if (pulse && pulses.has(pulse)) return;
+  if (status.guidance && event.target_mono <= status.server_mono) return;
   const browserTarget = offset === undefined ? undefined : event.target_mono - offset;
   const timing = browserTarget === undefined ? undefined : audio?.timing(browserTarget);
   activeAudioId = event.performance_id;
   const muted = preferences().mute || status.muted;
-  const scheduled = !muted && !status.paused && !transportPending && timing && (audio?.play(event.seq, beat, timing.at) ?? false);
+  const unavailable = status.guidance && (!status.player_ready || audio?.context.state !== "running");
+  const scheduled = !muted && !status.paused && !stopPending && !unavailable
+    && timing && (audio?.play(event.seq, beat, timing.at) ?? false);
+  if (scheduled) {
+    sounded.add(event.seq);
+    if (pulse) pulses.set(pulse, event.seq);
+  }
+  else if (declined.has(event.seq)) return;
+  else declined.add(event.seq);
   record(event.performance_id, {seq: event.seq, kind: scheduled ? "scheduled" : "missed",
-    reason: muted ? "muted" : status.paused || transportPending ? "interrupted" : undefined,
+    reason: muted ? "muted" : status.paused ? "paused" : unavailable ? "player_interrupted"
+      : stopPending ? "interrupted" : !scheduled ? "late" : undefined,
     at_s: beat.target_s, clock: timing?.clock, audio_s: timing?.at,
     browser_target_s: browserTarget, server_to_browser_offset_s: offset});
 }
@@ -262,7 +310,10 @@ function route(focus = false) {
   } else {
     desiredControl = false;
     if (focus) element("home-title").focus({preventScroll: true});
-    if (status?.controller) void send("release").then(update).catch(notify);
+    if (status?.controller) {
+      stopAudio(takeTime(), true);
+      void send("release").then(update).catch(notify);
+    }
     ws?.close();
     ws = undefined;
     void loadHome();
@@ -372,8 +423,9 @@ function update(next: Status) {
     + Math.round(selected.gyro_dps) + " °/s" : paired ? "已保留认领的腕带" : "等待腕带样本";
   if (next.trial) element("device-motion").textContent = `试跑 · ${next.trial.count} 步` +
     (next.trial.cadence != null ? ` · ${Math.round(next.trial.cadence)} 步/分` : "");
-  resume.hidden = !pendingTake;
-  resume.disabled = !canResume || setupPending;
+  const enablePlayer = Boolean(next.guidance && next.controller && !next.player_ready && !next.paused);
+  resume.hidden = !pendingTake && !enablePlayer;
+  resume.disabled = !(canResume || enablePlayer) || setupPending;
   const commands = !next.controller || !next.id || !online || transportPending;
   pause.disabled = end.disabled = mark.disabled = mute.disabled = commands;
   project.disabled = commands;
@@ -382,17 +434,19 @@ function update(next: Status) {
   mute.textContent = next.muted ? "取消静音" : "静音";
   mute.setAttribute("aria-pressed", String(Boolean(next.muted)));
   resync.hidden = !next.guidance;
-  resync.disabled = commands || next.paused;
+  resync.disabled = commands || next.paused || !next.guidance?.initial;
   if (inMotion) {
     const elapsed = next.started_mono == null ? 0 : Math.max(0, next.server_mono - next.started_mono);
     const guide = next.guidance;
-    const reliable = guide ? guide.output_period_s != null : next.state === "locked";
+    const reliable = guide ? guide.visual != null && !next.paused : next.state === "locked";
     const phase = guide && reliable ? "locked" : next.state;
     const reason = guide?.reason ?? next.reason;
     const searching = Boolean(next.id && !reliable && !next.paused && phase !== "lost" && reason !== "signal_gap");
     if (searching !== lastSearching || searchSince === undefined) searchSince = next.server_mono;
     lastSearching = searching;
-    const label = pendingTake && !canResume ? "设备使用中 · 等待当前控制页" : motionState({state: phase, sport, reason, muted: next.muted || preferences().mute},
+    const label = pendingTake && !canResume ? "设备使用中 · 等待当前控制页" : motionState({state: phase, sport, reason,
+      muted: next.muted || preferences().mute, music_active: guide ? reliable : undefined,
+      player_interrupted: Boolean(guide && next.controller && (!next.player_ready || needsAudio))},
       {remote: online, enabled: !pendingTake, waiting: Boolean(searching && next.packets > 10 && next.server_mono - searchSince > 10)});
     const announcement = element("motion-status");
     if (announcement.textContent !== label) announcement.textContent = label;
@@ -409,14 +463,21 @@ function update(next: Status) {
     const progress = element<HTMLProgressElement>("guide-progress");
     progress.hidden = !guide || Boolean(guide.initial) || next.paused;
     progress.value = guide?.evidence ?? 0;
-    if (!reliable) {
+    const pulse = reliable ? guide?.visual : undefined;
+    if (guide && pulse && visualPulse !== pulse.seq) {
+      visualPulse = pulse.seq;
+      showJump(pulse.beat, pulse.bpm, pulse.brightness);
+      element<HTMLMeterElement>("live-tone").value = pulse.brightness;
+      lights.forEach((light, index) => light.classList.toggle("active", index + 1 === pulse.beat));
+    } else if (!reliable) {
+      visualPulse = undefined;
       showJump(); showRun();
       lights.forEach(light => light.classList.remove("active"));
     }
   }
   instrument.update(next);
   const wood = element<HTMLSelectElement>("preset-select").querySelector<HTMLOptionElement>('[value="half-time-v1"]');
-  const woodName = modeField.value === "personal-guide" ? "木鼓 · 逐跳主拍" : "半速木鼓";
+  const woodName = modeField.value === "personal-guide" ? "木鼓 · 连续主拍" : "半速木鼓";
   if (wood && wood.textContent !== woodName) wood.textContent = woodName;
   if (next.error) notify(next.error);
 }
@@ -438,13 +499,14 @@ async function connect() {
     const packet = JSON.parse(event.data) as {status: Status; events: LiveEvent[]; backlog: boolean};
     update(packet.status);
     for (const item of packet.events) acceptEvent(item, packet.backlog);
+    if (status?.pending_beat) schedule(status.pending_beat);
   };
   connection.onclose = event => {
     if (ws !== connection) return;
     ws = undefined;
     if (event.code === 1008) return sessionChanged();
     if (status) {
-      stopAudio(status.server_mono - (status.started_mono ?? status.server_mono));
+      stopAudio(takeTime(), true);
       update({...status, controller: false});
     }
     if (!leaving && !live.hidden) setTimeout(() => void connect().catch(notify), 750);
@@ -454,12 +516,20 @@ async function connect() {
 async function recoverControl() {
   try {
     await synchronize();
-    update(await send("control"));
+    update(await send("control", {audio_ready: audio?.context.state === "running"}));
   } catch (error) {notify(error);}
 }
 
 async function useAudio() {
-  audio ??= new LiveAudio();
+  if (!audio) {
+    audio = new LiveAudio();
+    audio.context.onstatechange = () => {
+      if (leaving || !status?.controller || !status.id || !status.guidance) return;
+      const ready = audio?.context.state === "running";
+      if (!ready) stopAudio(takeTime());
+      void send("player", {id: status.id, ready}).then(update).catch(notify);
+    };
+  }
   let deadline: number | undefined;
   try {
     await Promise.race([audio.context.resume(), new Promise<never>((_, reject) => {
@@ -486,6 +556,7 @@ function handle(action: () => Promise<unknown>) {
 async function changeTransport(action: string, extra = {}, stop = true) {
   if (!status?.id || transportPending) return;
   transportPending = true;
+  stopPending = stop;
   try {
     const at = status.started_mono == null || offset == null ? status.server_mono - (status.started_mono ?? status.server_mono)
       : performance.now() / 1000 + offset - status.started_mono;
@@ -493,12 +564,13 @@ async function changeTransport(action: string, extra = {}, stop = true) {
     return await send(action, {id: status.id, ...extra});
   } finally {
     transportPending = false;
+    stopPending = false;
   }
 }
 
 async function ensureControl() {
   if (!status?.controller) {
-    update(await send("control"));
+    update(await send("control", {audio_ready: audio?.context.state === "running"}));
     desiredControl = true;
   }
   if (offset == null) await synchronize();
@@ -577,6 +649,8 @@ start.onclick = configure(async () => {
 resume.onclick = configure(async () => {
   if (!await unlockForStart()) return;
   await ensureControl();
+  if (status?.id && status.guidance && !status.player_ready)
+    update(await send("player", {id: status.id, ready: true}));
   element("live-title").focus({preventScroll: true});
 });
 pause.onclick = handle(async () => {
@@ -593,9 +667,7 @@ mute.onclick = handle(async () => {
   if (result) update(result);
 });
 resync.onclick = handle(async () => {
-  searchSince = undefined;
-  const result = await changeTransport("resync");
-  if (result) update(result);
+  if (status?.id) update(await send("resync", {id: status.id}));
 });
 mark.onclick = handle(async () => {
   if (!status?.id) return;
@@ -686,7 +758,7 @@ sampleButton.onclick = async () => {
   sampleButton.disabled = true;
   try {
     if (!sampleUrl) {
-      const score = await request<{duration_s: number; variants: Record<string, Beat[]>}>("/api/composition?id=demo-guidance");
+      const score = await request<{duration_s: number; variants: Record<string, Beat[]>}>("/api/composition?id=demo-continuous");
       const guide = score.variants["personal-guide"].filter(beat => beat.cancelled_s === null);
       if (!guide.length) throw new Error("示例暂时无法播放。");
       const from = Math.max(0, guide[0].target_s - .25);
@@ -732,7 +804,9 @@ setInterval(() => {if (status?.controller && live.hidden === false) void synchro
 window.addEventListener("pagehide", () => {
   leaving = true;
   sample.pause();
-  stopAudio((status?.server_mono ?? 0) - (status?.started_mono ?? 0));
+  stopAudio(takeTime(), true);
+  void flushReceipts(true);
+  if (status?.controller) void request("/api/live/release", {client}, true).catch(() => {});
   ws?.close();
   ws = undefined;
 });

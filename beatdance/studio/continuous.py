@@ -1,0 +1,263 @@
+"""Host-time rope guidance. Motion supplies evidence, the score supplies the pulse."""
+
+from collections import deque
+from dataclasses import dataclass
+from math import ceil
+
+from .guidance import PARAMETERS as FIT, center_spread
+from .song import pitched_beat
+
+
+VERSION = "rope-guide-v2"
+BEATS_PER_BAR = 4
+LEAD_S = .20
+MIN_LEAD_S = .035
+
+
+@dataclass(frozen=True)
+class ContinuousParameters:
+    bars_per_phrase: int = 4
+    coverage: float = .75
+    entry_difference: float = .05
+    exit_difference: float = .025
+    stable_spread: float = .055
+    consistent_intervals: float = .85
+    evidence_phrases: int = 2
+    bpm_per_bar: float = 2.
+    reversal_phrases: int = 2
+
+
+PARAMETERS = ContinuousParameters()
+
+
+class ContinuousGuide:
+    def __init__(self, *, parameters=PARAMETERS, adaptive=True):
+        self.p = parameters
+        self.adaptive = adaptive
+        self.initial = None
+        self.bpm = self.goal = self.target = None
+        self.number = 1
+        self.epoch = 0
+        self.held = None
+        self.paused = False
+        self.last_slot = self.visual = None
+        self.grid_time = self.grid_number = None
+        self.phrase = 0
+        self.phrase_start = None
+        self.phrases = deque()
+        self.last_break = float("-inf")
+        self.intervals = deque()
+        self.recent = deque(maxlen=FIT.window)
+        self.evidence = deque(maxlen=self.p.evidence_phrases)
+        self.last_action = self.quiet_since = None
+        self.motion_period = None
+        self.activity = "listening"
+        self.decisions = []
+        self.direction = self.last_direction = self.cooldown = 0
+        self.ramp_started = False
+        self.accent_number = None
+
+    def snapshot(self):
+        beat = self.visual
+        return {"version": VERSION, "initial": self.initial, "reason": self.activity,
+                "output_period_s": 60 / (beat["drum_bpm"] if beat else self.bpm) if self.bpm else None,
+                "target_bpm": self.goal, "motion_period_s": self.motion_period,
+                "next_s": self.target, "next_number": self.number, "epoch": self.epoch,
+                "evidence": len(self.recent), "visual": None if beat is None else {
+                    "seq": f'{beat["epoch"]}/{beat["number"]}', "beat": beat["beat"],
+                    "bpm": beat["drum_bpm"], "brightness": beat["brightness"]}}
+
+    def decision(self, now, reason, **fields):
+        self.decisions.append({"at_s": now, "reason": reason, **fields})
+
+    def set_activity(self, now, activity):
+        if activity != self.activity:
+            self.activity = activity
+            self.decision(now, activity, axis="motion")
+
+    def break_motion(self, now, reason):
+        self.set_activity(now, reason)
+        self.last_break = now
+        self.last_action = self.quiet_since = self.motion_period = None
+        self.recent.clear()
+        self.evidence.clear()
+        self.interrupt_ramp(now)
+
+    def interrupt_ramp(self, now):
+        if self.goal is not None:
+            self.decision(now, "change_hold", bpm=self.bpm, number=self.number)
+            self.goal = None
+            self.direction = 0
+            self.ramp_started = False
+
+    def observe(self, event, now, *, eligible=True):
+        stamp = event["estimated_s"]
+        fresh = (eligible and not self.paused and event["source"] in {"waveform", "startup_landing"}
+                 and -.001 <= now - stamp <= FIT.fresh_s)
+        interval = stamp - self.last_action if fresh and self.last_action is not None else None
+        valid = False
+        if fresh and (interval is None or interval > 0):
+            self.last_action = stamp
+            low = FIT.min_period_s if self.bpm is None else max(FIT.min_period_s, 60 / self.bpm * .67)
+            high = FIT.max_period_s if self.bpm is None else min(FIT.max_period_s, 60 / self.bpm * 1.5)
+            valid = interval is not None and low <= interval <= high
+            if valid:
+                self.recent.append(interval)
+                if self.initial is not None:
+                    self.intervals.append((stamp - interval, stamp))
+            else:
+                self.recent.clear()
+            self.motion_period, spread = center_spread(self.recent)
+            if self.initial is None:
+                if len(self.recent) == FIT.initial_actions - 1 and spread <= self.motion_period * FIT.initial_spread:
+                    self.bpm = round(60 / self.motion_period, 2)
+                    period = 60 / self.bpm
+                    cycles = max(1, ceil((now + LEAD_S - stamp) / period))
+                    self.target = self.grid_time = stamp + cycles * period
+                    self.grid_number = self.number
+                    self.initial = {"period_s": period, "bpm": self.bpm, "fitted_period_s": self.motion_period,
+                                    "spread_s": spread, "intervals": len(self.recent),
+                                    "at_s": now, "origin_s": self.target, "number": self.number}
+                    self.decision(now, "entry", **{k: v for k, v in self.initial.items() if k != "at_s"})
+            if self.initial is not None:
+                self.set_activity(now, "moving")
+            elif self.activity != "listening":
+                self.set_activity(now, "listening")
+        return {"eligible": fresh, "quality": "fresh" if fresh else "ineligible", "interval_s": interval,
+                "valid_interval": valid, "motion_period_s": self.motion_period, "section": 0}
+
+    def motion_tick(self, now, *, quiet=False):
+        if quiet:
+            if self.quiet_since is None:
+                self.quiet_since = now
+        else:
+            self.quiet_since = None
+        overdue = self.last_action is not None and now - self.last_action > FIT.stop_periods * (
+            self.motion_period or (60 / self.bpm if self.bpm else FIT.max_period_s))
+        still = self.quiet_since is not None and now - self.quiet_since >= FIT.quiet_s
+        if overdue or (still and self.activity in {"moving", "receiving", "listening"}):
+            self.break_motion(now, "motion_stopped")
+
+    def finish_phrase(self, now, start, end, reference, number):
+        while self.intervals and self.intervals[0][1] <= start:
+            self.intervals.popleft()
+        spans = [(a, b, min(b, end) - max(a, start)) for a, b in self.intervals if a < end and b > start]
+        period, spread = center_spread([b - a for a, b, _ in spans])
+        coverage = min(1., sum(overlap for _, _, overlap in spans) / (end - start))
+        bpm = 60 / period if period else None
+        consistent = (sum(abs((b - a) / period - 1) <= .12 for a, b, _ in spans) / len(spans)
+                      if period else 0.)
+        qualified = (coverage >= self.p.coverage and period is not None
+                     and spread <= period * self.p.stable_spread and consistent >= self.p.consistent_intervals)
+        delta = (bpm - reference) / reference if qualified else 0.
+        direction = (1 if delta > 0 else -1) if abs(delta) + 1e-9 >= self.p.entry_difference else 0
+        stats = {"start_s": start, "end_s": end, "first_number": number,
+                 "last_number": number + self.p.bars_per_phrase * BEATS_PER_BAR - 1,
+                 "reference_bpm": reference, "observed_bpm": bpm, "coverage": coverage,
+                 "spread_s": spread, "consistent": consistent, "qualified": qualified, "direction": direction}
+        self.decision(now, "phrase", **stats)
+        cooling = self.cooldown > 0
+        self.cooldown = max(0, self.cooldown - 1)
+        # A phrase ending before a stop still describes real evidence, but cannot start a new ramp during it.
+        if not qualified or self.activity != "moving" or start < self.last_break:
+            self.evidence.clear()
+            self.interrupt_ramp(now)
+            return
+        if self.goal is not None:
+            if abs(bpm / self.goal - 1) > self.p.entry_difference:
+                self.interrupt_ramp(now)
+            else:
+                return
+        if not direction or direction != self.last_direction and cooling:
+            self.evidence.clear()
+            return
+        if self.evidence and self.evidence[-1]["direction"] != direction:
+            self.evidence.clear()
+        self.evidence.append(stats)
+        if self.adaptive and len(self.evidence) == self.p.evidence_phrases:
+            target = round(sum(phrase["observed_bpm"] for phrase in self.evidence) / len(self.evidence), 2)
+            if abs(target / self.bpm - 1) > self.p.exit_difference:
+                self.goal = target
+                self.direction = direction
+
+    def pause(self, now):
+        self.paused = True
+        if self.last_slot and self.last_slot["target_s"] >= now:
+            self.held = self.last_slot
+        self.visual = None
+        self.phrase_start = None
+        self.phrases.clear()
+        self.intervals.clear()
+        self.break_motion(now, "motion_paused")
+
+    def resume(self, now):
+        self.paused = False
+        self.epoch += 1
+        self.last_slot = None
+        if self.target is not None:
+            self.grid_time = now + LEAD_S + .03
+            if self.held:
+                self.number = self.held["number"]
+                self.held = None
+            self.target, self.grid_number = self.grid_time, self.number
+        self.set_activity(now, "receiving" if self.initial else "listening")
+
+    def accent(self, now):
+        self.accent_number = self.number + (-(self.number - 1) % BEATS_PER_BAR)
+        self.decision(now, "accent_next_bar", number=self.accent_number)
+
+    def tick(self, now, *, gyro=None, brightness=.5):
+        if self.paused or self.target is None:
+            return
+        if self.last_slot and self.last_slot["target_s"] <= now + 1e-9:
+            self.visual = self.last_slot
+        while self.phrases and self.phrases[0][1] + FIT.fresh_s <= now:
+            self.finish_phrase(now, *self.phrases.popleft())
+        while self.target <= now + LEAD_S + 1e-9:
+            yield self.commit(now, gyro, brightness)
+
+    def commit(self, now, gyro, brightness):
+        target, number, bpm = self.target, self.number, self.bpm
+        bar, index = divmod(number - 1, BEATS_PER_BAR)
+        phrase, phrase_bar = divmod(bar, self.p.bars_per_phrase)
+        if index == 0 and phrase_bar == 0:
+            if self.phrase_start is not None:
+                self.phrases.append((self.phrase_start, target, self.phrase_bpm, self.phrase_number))
+            self.phrase_start, self.phrase_bpm, self.phrase_number = target, bpm, number
+        step = self.p.bpm_per_bar / BEATS_PER_BAR
+        if self.goal is not None and not self.ramp_started and index == 0:
+            last_number = number + ceil(abs(self.goal - bpm) / step - 1e-9)
+            self.decision(now, "change_start", start_s=target, from_bpm=bpm, to_bpm=self.goal,
+                          first_number=number, last_number=last_number, evidence=list(self.evidence))
+            self.last_direction = self.direction
+            self.cooldown = self.p.reversal_phrases
+            self.evidence.clear()
+            self.ramp_started = True
+        # Each outgoing pulse uses one tempo for drums, subdivisions, and pitched voices.
+        ramping = self.ramp_started
+        if ramping:
+            self.bpm += max(-step, min(step, self.goal - bpm))
+            if abs(self.bpm - self.goal) < 1e-9:
+                self.decision(now, "change_settled", bpm=self.bpm, number=number + 1)
+                self.goal = None
+                self.direction = 0
+                self.ramp_started = False
+        period = 60 / bpm
+        accent = number == self.accent_number
+        beat = {"target_s": target, "decided_s": now, "number": number, "epoch": self.epoch,
+                "section": 0, "bar": bar + 1, "beat": index + 1, "phrase": phrase + 1,
+                "phrase_bar": phrase_bar, "accent": accent, "drum_bpm": bpm,
+                "jump_spm": 60 / self.motion_period if self.motion_period else None,
+                "brightness": brightness, "gyro_dps": gyro, "cancelled_s": None,
+                "music": pitched_beat(bar, index, target, period),
+                "notes": [{"track": "kick", "velocity": 1. if accent else .9 if index == 0 else .72},
+                          {"track": "hat", "velocity": .54 if index % 2 == 0 else .45}]}
+        self.last_slot = beat
+        self.number += 1
+        if ramping:
+            self.grid_time, self.grid_number = target + period, self.number
+        self.target = self.grid_time + (self.number - self.grid_number) * 60 / self.bpm
+        missed = target < now + MIN_LEAD_S - 1e-9
+        if missed and (not self.visual or target <= now):
+            self.visual = beat
+        return beat, missed

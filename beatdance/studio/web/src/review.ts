@@ -7,10 +7,15 @@ type MusicVersion = {id: string; title: string; revision: string; duration: numb
 type Pair = {time: number; offset_seconds: number | null};
 type Assessment = Record<"effort" | "comfort" | "difficulty", number | null>;
 interface Guide {
-  beats: {time_s: number; bpm: number | null; status: string; take_segment: number; section: number}[];
-  markers: {time_s: number; reason: string}[];
-  recoveries: {start_s: number; end_s: number | null; actions_to_return: number | null; verified: boolean}[];
+  version: string;
+  beats: {time_s: number; bpm: number | null; status: string; take_segment?: number; section: number}[];
+  markers: {time_s: number; reason: string; from_bpm?: number; to_bpm?: number; first_number?: number;
+    last_number?: number; start_s?: number; bpm?: number; number?: number;
+    evidence?: {start_s: number; end_s: number; coverage: number}[]}[];
+  recoveries: {start_s: number; end_s: number | null; actions_to_return?: number | null;
+    beats_to_return?: number | null; verified: boolean}[];
   matches: Pair[];
+  spans?: {axis: "motion" | "player"; state: string; start_s: number; end_s: number}[];
 }
 interface Detail extends MotionRow {
   origin: string;
@@ -38,12 +43,28 @@ let record: Detail;
 let duration = .05;
 let start = 0, end = 0;
 let audioUrl: string | undefined;
+let wav: Promise<Blob> | undefined;
 let playbackEnd: number | undefined;
 let playTimer: number | undefined;
 
 const evidenceLabels: Record<string, string> = {entry: "音乐首次入拍", reentry: "音乐重新入拍",
   change_start: "音乐逐渐换速", change_settled: "音乐来到新速度", hold_variation: "音乐保持原拍",
-  hold_missing: "音乐保持原拍", phase: "音乐微调拍点", signal_gap: "腕带信号中断", motion_stopped: "运动停止"};
+  hold_missing: "音乐保持原拍", phase: "音乐微调拍点", signal_gap: "腕带信号中断", motion_stopped: "运动停止",
+  device_restart: "腕带重启", mute: "静音开始", unmute: "恢复声音", pause: "主动暂停", resume: "继续播放",
+  audio_suspended: "浏览器音频中断", controller_disconnected: "控制页断开", change_hold: "保持已达到的速度"};
+const spanLabels: Record<string, string> = {motion_stopped: "运动静止", signal_gap: "腕带缺测",
+  device_restart: "腕带缺测", player_interrupted: "播放器中断", muted: "静音", paused: "主动暂停"};
+
+function markerLabel(marker: Guide["markers"][number]) {
+  if (marker.bpm != null) return `${evidenceLabels[marker.reason]} · ${marker.bpm.toFixed(1)} BPM`;
+  if (marker.from_bpm == null) return evidenceLabels[marker.reason];
+  return `${marker.from_bpm.toFixed(1)} → ${marker.to_bpm!.toFixed(1)} BPM · 第 ${marker.first_number}–${marker.last_number} 拍`;
+}
+
+function markerEvidence(marker: Guide["markers"][number]) {
+  return (marker.evidence ?? []).map(row =>
+    `${format(row.start_s)}–${format(row.end_s)} · 动作覆盖 ${Math.round(row.coverage * 100)}%`).join(" / ");
+}
 
 function report(error: unknown, target = message) {
   target.textContent = error instanceof Error ? error.message : String(error);
@@ -73,6 +94,11 @@ function draw() {
     ctx.fillRect(x(a), 0, x(b - a), h);
   }
   ctx.globalAlpha = 1;
+  for (const span of guide?.spans ?? []) {
+    if (!spanLabels[span.state]) continue;
+    ctx.fillStyle = color(span.axis === "player" ? "hat" : span.state === "motion_stopped" ? "rest" : "warm");
+    ctx.fillRect(x(span.start_s), span.axis === "player" ? h - 18 : h - 24, x(span.end_s - span.start_s), 4);
+  }
   ctx.lineWidth = 1;
   ctx.strokeStyle = color("line");
   ctx.fillStyle = color("muted");
@@ -125,6 +151,11 @@ function excerpt(at: number, title: string, text: string, length = 7): Excerpt {
 
 function evidence() {
   const guide = record.take?.guide;
+  const rejoined = guide?.recoveries.find(episode => episode.beats_to_return != null && episode.end_s != null);
+  if (rejoined) return excerpt(rejoined.start_s - 1.5, `复跳后第 ${rejoined.beats_to_return} 拍跟回`,
+    "连续三次动作与相邻已排程主拍相差不超过 60 毫秒。", rejoined.end_s! - rejoined.start_s + 3);
+  const shift = guide?.markers.find(marker => marker.from_bpm != null);
+  if (shift) return excerpt(shift.start_s ?? shift.time_s, markerLabel(shift), markerEvidence(shift));
   const verified = guide?.recoveries.find(episode => episode.verified && episode.actions_to_return != null && episode.end_s != null);
   if (verified) return excerpt(verified.start_s - 1.5, `偏离后第 ${verified.actions_to_return} 跳回到参考范围`,
     "连续三次动作落回偏离前的参考拍线，且都与浏览器已排程主拍配对。", verified.end_s! - verified.start_s + 3);
@@ -167,8 +198,15 @@ function select(time: number, length = 7, save = true) {
   window.style.width = (end - start) / duration * 100 + "%";
   const errors = (record.take?.guide?.matches ?? []).filter(pair => pair.time >= start && pair.time <= end && pair.offset_seconds != null);
   const average = errors.length ? Math.round(errors.reduce((sum, pair) => sum + pair.offset_seconds!, 0) / errors.length * 1000) : null;
+  const guide = record.take?.guide;
+  const states = new Set((guide?.spans ?? []).filter(span => span.start_s < end && span.end_s > start)
+    .map(span => spanLabels[span.state]).filter(Boolean));
+  const pulses = guide?.beats.filter(beat => beat.time_s >= start && beat.time_s < end && beat.status === "scheduled").length;
+  const unknown = guide?.beats.filter(beat => beat.time_s >= start && beat.time_s < end && beat.status === "unknown").length;
   element("review-nearest").textContent = `选段 ${format(start)} – ${format(end)}` + (average == null ? ""
-    : ` · ${errors.length} 个配对 · 平均动作偏差 ${average >= 0 ? "+" : ""}${average} ms`);
+    : ` · ${errors.length} 个配对 · 平均动作偏差 ${average >= 0 ? "+" : ""}${average} ms`) +
+    (guide?.spans ? [` · ${pulses} 个已排程主拍`, ...(unknown ? [` · ${unknown} 拍回执未知`] : []),
+      ...[...states].map(state => " · " + state)].join("") : "");
   for (const anchor of element("review-versions").querySelectorAll<HTMLAnchorElement>("a")) {
     const version = record.works.find(item => item.revision === anchor.dataset.revision);
     if (version) anchor.href = workLink(version);
@@ -223,6 +261,7 @@ async function initialize() {
   compare.hidden = !record.previous || blocked;
   const music = record.take;
   play.hidden = !music?.playback.length;
+  element("review-wav").hidden = play.hidden;
   element("review-edit").hidden = !music?.playback.length || record.works.length !== 0;
   element("review-music-jump").hidden = !music?.playback.length && !record.works.length && !record.capture;
   element("guide-legend").hidden = !guide;
@@ -242,7 +281,7 @@ async function initialize() {
     `${metrics.runs.length} 个连续跑段 · ${metrics.arm_count} 次完整摆臂`
     + (metrics.arm_frequency == null ? "" : ` · 摆臂频率 ${Math.round(metrics.arm_frequency)} 次/分`);
   else if (record.sport === "jump-rope") element("review-pairing").textContent = guide ?
-    `动作估计与主拍目标在 ±100 ms 内一对一配对 · ${guide.matches.filter(item => item.offset_seconds != null).length} 次配对` : "本次未记录引导数据。";
+    `动作估计与${guide.spans ? "最近的计划主拍" : "±100 ms 内的主拍目标"}一对一配对 · ${guide.matches.filter(item => item.offset_seconds != null).length} 次配对` : "本次未记录引导数据。";
   const versions = record.works.map(version => {
     const link = document.createElement("a");
     link.className = "movement-link";
@@ -255,7 +294,7 @@ async function initialize() {
   if (focus) markers.push(focus);
   for (const marker of guide?.markers ?? []) {
     if (!evidenceLabels[marker.reason] || markers.some(item => Math.abs(item.start - Math.max(0, marker.time_s - 1.4)) < 1.4)) continue;
-    markers.push(excerpt(marker.time_s - 1.4, evidenceLabels[marker.reason], ""));
+    markers.push(excerpt(marker.start_s ?? marker.time_s - 1.4, markerLabel(marker), markerEvidence(marker)));
   }
   if (!markers.length || !guide) for (const part of (record.metrics?.timeline ?? []).filter(part => part[2] === "active").slice(0, 12)) {
     if (markers.some(marker => Math.abs(marker.start - part[0]) < .06)) continue;
@@ -265,6 +304,7 @@ async function initialize() {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = format(item.start) + " · " + item.title;
+    if (item.text) button.title = item.text;
     button.onclick = () => {audio.pause(); select(item.start, item.end - item.start);};
     return button;
   }));
@@ -295,6 +335,20 @@ audio.onpause = () => {
   play.textContent = "回听选段";
   play.setAttribute("aria-pressed", "false");
 };
+function playbackWav() {
+  const take = record.take!;
+  wav ??= renderWav(take.playback, Math.max(.05, take.duration), take.song).catch(error => {
+    wav = undefined;
+    throw error;
+  });
+  return wav;
+}
+
+element<HTMLButtonElement>("review-wav").onclick = async () => {
+  try {download(await playbackWav(), `BeatDance-${record.id}-live.wav`);}
+  catch (error) {report(error, element("review-audio-status"));}
+};
+
 play.onclick = async () => {
   if (!record.take) return;
   if (!audio.paused) {audio.pause(); return;}
@@ -302,7 +356,7 @@ play.onclick = async () => {
   try {
     if (!audioUrl) {
       play.disabled = true;
-      audioUrl = URL.createObjectURL(await renderWav(record.take.playback, Math.max(.05, record.take.duration), record.take.song));
+      audioUrl = URL.createObjectURL(await playbackWav());
       audio.src = audioUrl;
       audio.hidden = false;
     }
