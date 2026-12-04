@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from ..imu_udp import utc_now
 from ..recordings import load_raw_csv
+from .guidance import MODE
 from .journal import encode
 from .profiles import DEFAULT_SNAPSHOT, PRESETS, finite, preset_beat, short_text
 from .rhythm import TAIL, arrange, samples_from_frame
@@ -348,19 +349,22 @@ class Works:
         beats, unknown = active_beats(take)
         snapshot = take["snapshot"]
         sport = snapshot.get("sport") or work_sport({"beats": beats})
-        body = {"beats": beats, "cues": [], "duration": max(.05, take["duration"]), "song": sport == "running",
-                "sport": sport, "algorithm": "live-running-v1" if sport == "running" else "live-loss-longer-v1",
+        guide = snapshot.get("guidance_version")
+        body = {"beats": beats, "cues": [], "duration": max(.05, take["duration"]), "song": sport == "running" or bool(guide),
+                "sport": sport, "algorithm": guide or ("live-running-v1" if sport == "running" else "live-loss-longer-v1"),
                 "source": "恢复草稿" if take["status"] == "recoverable" else "现场版",
                 "unknown": unknown, "preset": snapshot.get("preset"), "profile": snapshot,
                 "capture": take["capture"] or None, "markers": [
-                    {"at_s": event["at_s"], "label": event.get("label") or event.get("reason", ""), "kind": event["kind"]}
-                    for event in take["events"] if event["kind"] in ("state", "mark")
+                    {"at_s": event["at_s"], "label": event.get("label") or event.get("reason")
+                     or event.get("guidance", {}).get("reason", ""),
+                     "kind": "state" if event["kind"] == "guidance" else event["kind"]}
+                    for event in take["events"] if event["kind"] in ("state", "mark", "guidance")
                 ]}
         name = SPORTS.get(sport, {}).get("name", "运动待分类") + "演奏 " + take["started"][:10]
         return self.create(name, body, "take:" + take_id)
 
     def from_material(self, key, algorithm, variant, song, profile=None):
-        if variant not in ("motion", "fixed-tempo", "fixed-tone") or type(song) is not bool:
+        if variant not in ("motion", "fixed-tempo", "fixed-tone", MODE) or type(song) is not bool:
             raise ValueError("试听版本无效。")
         result = self.materials.composition(key, algorithm)
         beats = result["variants"].get(variant)
@@ -375,6 +379,10 @@ class Works:
                 "source": result["material"]["source"], "capture": key if source_hash else None, "raw_hash": source_hash,
                 "markers": [{"at_s": item["at_s"], "label": item["reason"], "kind": "state"}
                             for item in result.get("states", [])], "variant": variant, "algorithm": algorithm}
+        if result.get("guidance"):
+            guide = result["guidance"]
+            body["decisions"] = {"guidance_version": guide["version"], "parameters": guide["parameters"],
+                                 "initial": guide["initial"], "changes": guide["decisions"]}
         fingerprint = portable_digest([key, algorithm, variant, song, source_hash or result.get("fixture_version"),
                                        profile and profile["profile_id"]])
         return self.create(result["material"]["title"], body, "material:" + fingerprint)

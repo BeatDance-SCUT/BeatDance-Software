@@ -301,7 +301,10 @@ class Records:
                     if row["capture"] and body.get("capture") == row["capture"]:
                         related.append({"id": work["id"], "title": work["title"], "revision": version["id"],
                                         "offset": body.get("motion_offset", 0), "duration": body["duration"]})
-        return {**row, "metrics": summary, "works": related, "detector": SPORTS.get(row["sport"], {}).get("detector")}
+            snapshot = db.execute("SELECT snapshot FROM takes WHERE id=?", (row["take_id"],)).fetchone()
+            guidance = json.loads(snapshot[0]).get("guidance_version") if snapshot else None
+        return {**row, "metrics": summary, "works": related, "guidance": guidance,
+                "detector": SPORTS.get(row["sport"], {}).get("detector")}
 
     def raw(self, key):
         with self.journal.connect() as db:

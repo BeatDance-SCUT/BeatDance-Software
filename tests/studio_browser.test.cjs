@@ -16,9 +16,10 @@ async function udpMotion() {
   await new Promise(resolve => spare.bind(0, "127.0.0.1", resolve));
   const port = spare.address().port;
   await new Promise(resolve => spare.close(resolve));
-  let seq = 0, quiet = false, running = false;
+  let seq = 0, quiet = false, running = false, streaming = true;
   const began = performance.now();
   const send = () => {
+    if (!streaming) return;
     const elapsed = performance.now() - began;
     const phase = elapsed * Math.PI * 2 * 112 / 60_000;
     const ax = quiet || running ? 0 : .16 * Math.sin(phase);
@@ -31,6 +32,7 @@ async function udpMotion() {
   };
   const timer = setInterval(send, 15);
   return {port, running: () => {running = true;}, quiet: enabled => {quiet = enabled;},
+    streaming: enabled => {streaming = enabled;},
     stop: () => {clearInterval(timer); socket.close();}};
 }
 
@@ -126,6 +128,7 @@ test("Studio desktop browser: offline edit, live recording, read-only stage, and
     await waitText(page, "#work-status", "作品包已导入");
 
     await page.goto(base + "/live");
+    await page.locator("#rope-mode").selectOption("motion");
     await waitText(page, "#live-connection", "本机已连接");
     await page.locator("#take-control").click();
     await waitText(page, "#control-status", "本页可演奏");
@@ -211,6 +214,83 @@ test("Studio desktop browser: offline edit, live recording, read-only stage, and
     await page.waitForURL(base + "/account");
     await other.waitForURL(base + "/account");
     assert.equal((await context.request.get(base + "/api/works/" + privateWork)).status(), 401);
+
+    await secondPage.goto(base + "/?material=demo-guidance");
+    await waitText(secondPage, "#material-title", "找回下一拍");
+    await secondPage.locator('[name="variant"][value="personal-guide"]').check();
+    await secondPage.locator("#play:not([disabled])").waitFor();
+    await secondPage.locator("#cues button", {hasText: "单次慢拍"}).click();
+    await secondPage.locator("#play").click();
+    await secondPage.waitForFunction(() => !document.querySelector("#preview").paused);
+    await secondPage.locator('[name="variant"][value="motion"]').check();
+    await secondPage.locator("#play:not([disabled])").waitFor();
+
+    await secondPage.goto(base + "/live?sport=jump-rope");
+    await waitText(secondPage, "#live-connection", "本机已连接");
+    await secondPage.locator("#take-control").click();
+    await secondPage.locator("#port").fill(String(source.port));
+    await secondPage.locator("#listen").click();
+    await secondPage.locator("#claim").click();
+    assert.equal(await secondPage.locator("#rope-mode").inputValue(), "personal-guide");
+    await secondPage.locator("#start-take").click();
+    await waitText(secondPage, "#guide-state", "正在听你的节奏");
+    await waitText(secondPage, "#guide-output", "112");
+    if (output) await secondPage.screenshot({path: path.join(output, "guided-live.png")});
+    await secondPage.locator("#mute-take").click();
+    await waitText(secondPage, "#guide-state", "静音");
+    const beforeMute = await secondPage.locator("#live-count").textContent();
+    await secondPage.waitForFunction(before => document.querySelector("#live-count").textContent !== before, beforeMute);
+    await delay(650);
+    await secondPage.locator("#mute-take").click();
+    await secondPage.locator("#pause-take").click();
+    await waitText(secondPage, "#guide-state", "已暂停");
+    assert.equal(await secondPage.locator("#guide-output").textContent(), "—");
+    await delay(650);
+    await secondPage.locator("#pause-take").click();
+    await waitText(secondPage, "#guide-output", "112");
+    source.streaming(false);
+    await waitText(secondPage, "#guide-state", "信号中断");
+    source.streaming(true);
+    await waitText(secondPage, "#guide-output", "112");
+    await secondPage.locator("#resync-take").click();
+    await waitText(secondPage, "#guide-output", "—");
+    await waitText(secondPage, "#guide-output", "112");
+    await delay(1000);
+    await secondPage.locator("#end-take").click();
+    await secondPage.waitForURL(/\/review\?id=/);
+    await secondPage.locator("#review-content").waitFor({state: "visible"});
+    const reviewId = new URL(secondPage.url()).searchParams.get("id");
+    const guided = await (await secondAccount.request.get(base + "/api/takes/" + reviewId)).json();
+    assert.equal(guided.snapshot.mode, "personal-guide");
+    assert.ok(guided.receipts.some(item => item.kind === "scheduled"));
+    assert.ok(guided.receipts.some(item => item.reason === "muted"));
+    const reasons = guided.events.flatMap(item => item.kind === "guidance" ? [item.guidance.reason] : []);
+    for (const reason of ["entry", "signal_gap", "reentry", "pause", "resync"]) assert.ok(reasons.includes(reason), reason);
+    await secondPage.getByRole("button", {name: /首次入拍/}).click();
+    const selected = new URL(secondPage.url()).searchParams.get("t");
+    assert.ok(Number(selected) > 0);
+    await secondPage.locator('input[name="comfort"]').fill("8");
+    await secondPage.getByRole("button", {name: "保存自评"}).click();
+    await waitText(secondPage, "#assessment-message", "自评已保存");
+    await secondPage.reload();
+    await secondPage.locator("#review-content").waitFor({state: "visible"});
+    assert.equal(new URL(secondPage.url()).searchParams.get("t"), selected);
+    assert.equal(await secondPage.locator('input[name="comfort"]').inputValue(), "8");
+    assert.ok(Math.abs(Number(await secondPage.locator("#review-seek").inputValue()) - Number(selected)) < .011);
+    await secondPage.locator("#review-play").click();
+    await secondPage.waitForFunction(() => !document.querySelector("#review-audio").paused);
+    if (output) {
+      await secondPage.screenshot({path: path.join(output, "guided-review.png")});
+      await secondPage.setViewportSize({width: 320, height: 720});
+      assert.ok(await secondPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await secondPage.screenshot({path: path.join(output, "guided-review-mobile.png"), fullPage: true});
+      await secondPage.setViewportSize({width: 1360, height: 880});
+    }
+    const records = await (await secondAccount.request.get(base + "/api/rhythms?sport=jump-rope")).json();
+    assert.deepEqual(records.map(row => row.id), [reviewId]);
+    const portrait = await (await secondAccount.request.get(base + "/api/rhythms/" + reviewId)).json();
+    assert.equal(portrait.guidance, "rope-guide-v1");
+
     source.running();
     await secondPage.goto(base + "/live?sport=running");
     await waitText(secondPage, "#live-connection", "本机已连接");
@@ -230,7 +310,7 @@ test("Studio desktop browser: offline edit, live recording, read-only stage, and
     await waitText(secondPage, "#live-unit", "步/分");
     await delay(900);
     await secondPage.locator("#end-take").click();
-    await secondPage.getByRole("button", {name: "打开为作品", exact: true}).first().click();
+    await secondPage.locator(".take-row", {hasText: "跑步"}).getByRole("button", {name: "打开为作品", exact: true}).click();
     await waitText(secondPage, "#work-legend", "步/分");
     assert.ok(!(await secondPage.locator("#work-legend").textContent()).includes("跳/分"));
     await secondAccount.close();

@@ -16,6 +16,7 @@ interface Metrics extends Row {
 }
 interface Detail extends Row {
   metrics: Metrics | null; capture: string | null; detector: string;
+  take_id: string | null; guidance: string | null;
   works: {id: string; title: string; revision: string; offset: number; duration: number}[];
 }
 interface Baseline {
@@ -337,6 +338,17 @@ function histogram(data: Metrics) {
   });
 }
 function related(detail: Detail, interval?: [number, number], target = "motion-works") {
+  if (target === "motion-works") {
+    const guidance = element("motion-guidance");
+    if (detail.guidance && detail.take_id) {
+      const link = document.createElement("a");
+      const query = new URLSearchParams({id: detail.take_id});
+      if (interval) query.set("t", interval[0].toFixed(3));
+      link.href = "/review?" + query;
+      link.textContent = interval ? "复盘此片段的主拍与引导 ↗" : "打开个人节律复盘 ↗";
+      guidance.replaceChildren(link);
+    } else guidance.textContent = detail.sport === "jump-rope" ? "本次未记录引导数据。" : "";
+  }
   const root = element(target);
   const links = detail.works.flatMap(work => {
     const start = interval ? Math.max(0, interval[0] - work.offset) : 0;
@@ -376,7 +388,10 @@ function openDetail(record: Detail) {
       + shown(data.effective) + " 秒 · " + data.interval_count + " 个有效间隔 · 覆盖 " + shown(data.coverage * 100, 0)
       + "% " + (data.interval_count ? "" : "· 资料不足，缺少连续有效动作")
     : "请确认运动类型。确认后可按项目回看有效间隔。";
-  if (!data) return;
+  if (!data) {
+    related(record);
+    return;
+  }
   element("histogram-choice").hidden = record.sport !== "running";
   histogram(data);
   element("motion-run-info").textContent = record.sport === "running"

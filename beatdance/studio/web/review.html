@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>节律复盘 · BeatDance Studio</title>
+  <link rel="stylesheet" href="/studio.css">
+  <link rel="stylesheet" href="/session.css">
+  <link rel="stylesheet" href="/motion.css">
+  <script type="module" src="/dist/review.js"></script>
+</head>
+<body class="session-page">
+  <a class="skip-link" href="#main">跳到内容</a>
+  <header class="mast"><div class="wrap top">
+    <a class="brand" href="/" aria-label="BeatDance Studio"><b aria-hidden="true"><i></i><i></i><i></i><i></i></b>BeatDance <em>Studio</em></a>
+    <nav aria-label="工作区"><a href="/">素材编曲</a><a href="/live">现场演奏</a><a href="/works">作品库</a><a href="/settings">设置</a><a href="/rhythms">节律画像</a><a href="/account" id="account-link">登录</a></nav>
+    <div class="account-actions"><button type="button" id="logout" hidden>退出</button><button type="button" id="theme" aria-label="暗色主题" aria-pressed="false"><span class="theme-disc" aria-hidden="true"></span><span id="theme-label">亮色</span></button></div>
+  </div></header>
+  <main id="main" class="wrap guide-review">
+    <section class="heading">
+      <div><span class="folio-mark mark-live" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><h1>节律复盘<span class="brand-dot">.</span></h1><p id="review-meta">正在读取现场演奏。</p></div>
+      <a href="/live">返回现场记录 ↗</a>
+    </section>
+    <p id="review-message" class="session-message" role="status"></p>
+    <div id="review-content" hidden>
+      <section class="panel session-panel review-score" aria-labelledby="score-title">
+        <div class="section-head"><h2 id="score-title">动作与主拍</h2><output id="review-position"></output></div>
+        <div class="review-legend"><span><i></i>跳频</span><span><i></i>音乐速度</span><span><i></i>引导标记</span><span><i></i>回执未确认或未奏</span></div>
+        <div class="review-chart" id="review-chart">
+          <canvas id="review-plot" aria-hidden="true"></canvas>
+          <span id="review-cursor" aria-hidden="true"></span>
+        </div>
+        <input id="review-seek" type="range" value="0" min="0" max="0" step=".01" aria-label="复盘播放位置" aria-describedby="review-hint">
+        <p class="hint" id="review-hint">点击图表、拖动进度或选一个事件。偏差为动作估计减去主拍目标，正值表示动作估计偏晚。</p>
+        <p id="review-nearest"></p>
+        <div class="button-row"><button id="review-play" class="primary" type="button">从所选位置回听</button><button id="review-export" type="button">下载事件与回执</button></div>
+        <audio id="review-audio" preload="none" controls hidden></audio>
+        <div class="cues" id="review-cues" aria-label="引导事件"></div>
+        <p id="review-pairing" class="hint"></p>
+      </section>
+      <section class="panel session-panel review-assessment" aria-labelledby="assessment-title">
+        <h2 id="assessment-title">演奏自评</h2>
+        <p class="hint">选填 1 至 10。分数越高，感受越强。</p>
+        <form id="review-form" class="form-row">
+          <label>感知用力 <input name="effort" type="number" min="1" max="10" inputmode="numeric"></label>
+          <label>节律舒适度 <input name="comfort" type="number" min="1" max="10" inputmode="numeric"></label>
+          <label>跟拍难度 <input name="difficulty" type="number" min="1" max="10" inputmode="numeric"></label>
+          <button type="submit">保存自评</button>
+        </form>
+        <p id="assessment-message" role="status"></p>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

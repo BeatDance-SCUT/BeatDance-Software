@@ -1,0 +1,45 @@
+{
+  "source": "First-pass manual reading of raw IMU magnitude and rotation on the device clock. Each marked time is a visually selected wrist impact proxy, not a video-confirmed foot contact. Ambiguous intervals are excluded from event scoring and retained in the paired audio.",
+  "cases": [
+    {
+      "participant": "1", "capture": "2026-11-04/125933_337845_8e4eafd3", "clip_s": [14, 52],
+      "trial_count": 62,
+      "segments": [
+        {"kind": "steady", "start_s": 20.30, "end_s": 25.18,
+         "marks_s": [20.41, 20.90, 21.37, 21.84, 22.33, 22.82, 23.28, 23.77, 24.27, 24.73, 25.12]},
+        {"kind": "rest", "start_s": 46.75, "end_s": 51.30, "marks_s": []}
+      ],
+      "unclear": [[14.0, 20.30], [25.18, 46.75], [51.30, 52.0]]
+    },
+    {
+      "participant": "xcy", "capture": "2026-11-16/094723_174144_76d559a4", "clip_s": [9.5, 32.0],
+      "segments": [
+        {"kind": "startup", "start_s": 10.30, "end_s": 12.64,
+         "marks_s": [10.54, 11.02, 11.40, 11.78, 12.14, 12.50]},
+        {"kind": "rest", "start_s": 12.70, "end_s": 13.44, "marks_s": []},
+        {"kind": "reentry", "start_s": 14.28, "end_s": 17.29,
+         "marks_s": [14.44, 14.90, 15.38, 15.82, 16.26, 16.68, 17.10]},
+        {"kind": "speed-up", "start_s": 17.30, "end_s": 20.10,
+         "marks_s": [17.50, 17.90, 18.28, 18.68, 19.12, 19.50, 19.88]},
+        {"kind": "steady", "start_s": 20.11, "end_s": 24.99,
+         "marks_s": [20.24, 20.62, 21.04, 21.42, 21.80, 22.18, 22.56, 22.94, 23.32, 23.68, 24.06, 24.44, 24.84]},
+        {"kind": "steady", "start_s": 27.0, "end_s": 32.0,
+         "marks_s": [27.10, 27.48, 27.82, 28.22, 28.60, 28.98, 29.34, 29.72, 30.06, 30.46, 30.84, 31.18, 31.56, 31.96]}
+      ],
+      "unclear": [[9.5, 10.3], [12.64, 12.70], [13.44, 14.28], [24.99, 27.0]]
+    },
+    {
+      "participant": "hzx", "capture": "2026-11-16/100405_696344_6ec98ae2", "clip_s": [41.5, 56.0],
+      "segments": [
+        {"kind": "rest", "start_s": 41.5, "end_s": 43.40, "marks_s": []},
+        {"kind": "startup", "start_s": 44.05, "end_s": 45.76,
+         "marks_s": [44.26, 44.76, 45.18, 45.54]},
+        {"kind": "speed-up", "start_s": 45.77, "end_s": 46.88,
+         "marks_s": [45.88, 46.18, 46.44, 46.74]},
+        {"kind": "steady", "start_s": 50.02, "end_s": 52.51,
+         "marks_s": [50.16, 50.52, 50.82, 51.14, 51.46, 51.72, 52.04, 52.36]}
+      ],
+      "unclear": [[43.40, 44.05], [46.88, 50.02], [52.51, 56.0]]
+    }
+  ]
+}

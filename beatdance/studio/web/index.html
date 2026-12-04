@@ -21,7 +21,7 @@
     <main class="wrap" id="main">
       <section id="motion-home" class="motion-home" aria-label="开始运动" hidden>
         <a class="panel motion-entry" href="/live?sport=jump-rope" data-sport="jump-rope">
-          <span class="entry-text"><strong>开始跳绳</strong><small id="recent-jump-rope"></small></span>
+          <span class="entry-text"><strong>开始跳绳</strong><span>个人节律引导</span><small id="recent-jump-rope"></small></span>
           <span class="entry-art rope-art" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></span>
           <span class="entry-arrow" aria-hidden="true">↗</span>
         </a>
@@ -35,6 +35,7 @@
         <div>
           <span class="folio-mark mark-index" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><h1>运动编曲台<span class="brand-dot">.</span></h1>
           <p>用跳绳或跑步记录生成节奏，试听不同编曲。</p>
+          <p><a href="/?material=demo-guidance">试听示范 · 找回下一拍 ↗</a></p>
         </div>
         <div class="composition-controls">
           <div class="composition-control">
@@ -140,10 +141,15 @@
         <aside class="panel mix">
           <h2 id="mix-title">对照试听</h2>
           <fieldset id="variants" aria-labelledby="mix-title" disabled>
+            <label hidden>
+              <span class="mode-icon" aria-hidden="true">◎</span>
+              <span><strong>个人节律引导</strong><small>先听自然节奏，偏一拍时守住主拍</small></span>
+              <input type="radio" name="variant" value="personal-guide" />
+            </label>
             <label
               ><span class="mode-icon" aria-hidden="true">∿</span
               ><span
-                ><strong>跟随动作</strong
+                ><strong>自由跟随</strong
                 ><small>鼓速与音色随动作变化</small></span
               ><input type="radio" name="variant" value="motion" checked
             /></label>

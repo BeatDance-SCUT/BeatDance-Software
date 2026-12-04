@@ -24,12 +24,13 @@ from websockets.server import ServerProtocol
 
 from ..paths import PROJECT_ROOT
 from .accounts import ADMIN, SESSION_SECONDS, Accounts, digest
+from .guidance_review import take_review
 from .instance import InstanceLock
 from .journal import Journal, encode
 from .library import backup_library, before_upgrade, finish_upgrade, recover_library, stage_library
 from .live import RECOVERY_SECONDS, LiveStudio, identity
 from .maintenance import BACKUP_MAX, Maintenance, recover_before_start
-from .materials import DEFAULT_ALGORITHM, DEMO, RUN_DEMO, STOP_DEMO, Materials
+from .materials import DEFAULT_ALGORITHM, DEMOS, Materials
 from .midi import midi_bytes
 from .personal import restore_personal
 from .profiles import PRESETS, Profiles
@@ -47,11 +48,12 @@ ASSETS = {
     "/stage": ("stage.html", "text/html; charset=utf-8"),
     "/works": ("works.html", "text/html; charset=utf-8"),
     "/live": ("live.html", "text/html; charset=utf-8"),
+    "/review": ("review.html", "text/html; charset=utf-8"),
     "/studio.css": ("studio.css", "text/css; charset=utf-8"),
     "/session.css": ("session.css", "text/css; charset=utf-8"),
     "/motion.css": ("motion.css", "text/css; charset=utf-8"),
 }
-for module in ("studio", "cover", "audio", "timing", "session", "local", "instrument", "works", "analysis", "settings", "stage", "account", "rhythms", "sport"):
+for module in ("studio", "cover", "audio", "timing", "session", "local", "instrument", "works", "analysis", "settings", "stage", "account", "rhythms", "sport", "review", "guidance"):
     ASSETS[f"/dist/{module}.js"] = (f"dist/{module}.js", "text/javascript; charset=utf-8")
 
 
@@ -222,9 +224,11 @@ class StudioHandler(BaseHTTPRequestHandler):
                 materials = self.server.workspace(self.account).materials if self.account else Materials(self.server.root)
                 if url.path == "/api/materials":
                     return self.send_json(materials.listing(public_only=not self.account))
-                if not self.account and key not in {item["id"] for item in (DEMO, STOP_DEMO, RUN_DEMO)}:
+                if not self.account and key not in {item["id"] for item in DEMOS}:
                     return self.require_account()
-                return self.send_json(materials.composition(key, params.get("algorithm", [DEFAULT_ALGORITHM])[0]))
+                default = next((item.get("default_algorithm", DEFAULT_ALGORITHM) for item in DEMOS
+                                if item["id"] == key), DEFAULT_ALGORITHM)
+                return self.send_json(materials.composition(key, params.get("algorithm", [default])[0]))
             if not self.require_account():
                 return
             if url.path == "/api/clock":
@@ -240,7 +244,15 @@ class StudioHandler(BaseHTTPRequestHandler):
             elif url.path == "/api/takes":
                 self.send_json(self.space.journal.list_takes())
             elif url.path.startswith("/api/takes/"):
-                self.send_json(self.space.journal.take(identity(url.path.removeprefix("/api/takes/"))))
+                take_path = url.path.removeprefix("/api/takes/")
+                key, _, view = take_path.partition("/")
+                take = self.space.journal.take(identity(key))
+                if view == "review":
+                    take = {"id": take["id"], "duration": take["duration"], "started": take["started"],
+                            "assessment": take["snapshot"].get("assessment"), "review": take_review(take)}
+                elif view:
+                    raise LookupError
+                self.send_json(take)
             elif url.path.startswith(("/api/works", "/api/exports/")):
                 self.read_work(url.path, params)
             elif url.path == "/api/storage":
@@ -305,6 +317,13 @@ class StudioHandler(BaseHTTPRequestHandler):
                 raise LookupError
         elif path.startswith("/api/live/"):
             self.live_command(path.removeprefix("/api/live/"), data)
+        elif path == "/api/takes/assessment":
+            values = {field: data.get(field) for field in ("effort", "comfort", "difficulty")}
+            if any(value is not None and (type(value) is not int or not 1 <= value <= 10)
+                   for value in values.values()):
+                raise ValueError("自评请填写 1–10 的整数。")
+            self.space.journal.assess(identity(data.get("id")), values)
+            self.send_json({"ok": True})
         elif path.startswith("/api/rhythms/"):
             self.change_rhythms(path.removeprefix("/api/rhythms/"), data)
         else:
@@ -640,7 +659,9 @@ class StudioHandler(BaseHTTPRequestHandler):
                 if first or events or status["server_mono"] - last_status >= 0.15:
                     last_status = status["server_mono"]
                     if viewer:
-                        if status["state"] != "locked":
+                        guide = status.get("guidance")
+                        sounding = guide.get("output_period_s") is not None if guide else status["state"] == "locked"
+                        if not sounding:
                             visual = None
                         elif events:
                             for event in events:
@@ -651,7 +672,10 @@ class StudioHandler(BaseHTTPRequestHandler):
                                     visual = {"beat": beat["beat"], "bpm": beat["drum_bpm"],
                                               "brightness": beat["brightness"], "sport": status.get("sport"),
                                               "cadence": beat.get("step_spm", beat.get("jump_spm"))}
-                        payload = {"version": 1, "state": status["state"], "visual": visual}
+                        projection_state = "locked" if guide and sounding else status["state"]
+                        if guide and not sounding and projection_state == "locked":
+                            projection_state = "seeking"
+                        payload = {"version": 1, "state": projection_state, "visual": visual}
                     else:
                         payload = {"version": 1, "status": status, "events": events, "backlog": first}
                     protocol.send_text(encode(payload).encode("utf-8"))

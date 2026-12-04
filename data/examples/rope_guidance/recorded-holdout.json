@@ -1,0 +1,39 @@
+{
+  "source": "Separate recorded sessions scored after freezing rope-guide-v1. Manual wrist impact proxy annotations on the raw IMU clock; no synchronized foot-contact video or loudspeaker audio.",
+  "cases": [
+    {
+      "participant": "1", "capture": "2026-11-04/130348_246547_2b961619", "clip_s": [29.8, 45.2], "trial_count": 70,
+      "segments": [
+        {"kind": "steady", "start_s": 29.95, "end_s": 34.40,
+         "marks_s": [30.42, 30.84, 31.27, 31.68, 32.10, 32.53, 32.94, 33.33, 33.74, 34.16]},
+        {"kind": "rest", "start_s": 39.68, "end_s": 44.90, "marks_s": []}
+      ],
+      "unclear": [[29.8, 29.95], [34.40, 39.68], [44.9, 45.2]]
+    },
+    {
+      "participant": "xcy", "capture": "2026-11-16/093442_353024_fca92f01", "clip_s": [11.2, 30.0],
+      "segments": [
+        {"kind": "startup", "start_s": 12.25, "end_s": 15.34,
+         "marks_s": [12.38, 12.77, 13.21, 13.72, 14.09, 14.56, 15.10]},
+        {"kind": "speed-up", "start_s": 15.35, "end_s": 17.71,
+         "marks_s": [15.56, 15.99, 16.17, 16.59, 17.04, 17.46]},
+        {"kind": "steady", "start_s": 17.72, "end_s": 20.39,
+         "marks_s": [17.94, 18.30, 18.67, 19.02, 19.36, 19.71, 20.04, 20.31]},
+        {"kind": "rest", "start_s": 22.50, "end_s": 24.70, "marks_s": []},
+        {"kind": "reentry", "start_s": 27.10, "end_s": 29.09,
+         "marks_s": [27.21, 27.71, 27.94, 28.35, 28.56, 28.75, 29.01]}
+      ],
+      "unclear": [[11.2, 12.25], [20.39, 22.50], [24.70, 27.10], [29.09, 30.0]]
+    },
+    {
+      "participant": "hzx", "capture": "2026-11-16/095611_637082_2b708648", "clip_s": [19.4, 39.9],
+      "segments": [
+        {"kind": "startup", "start_s": 20.83, "end_s": 23.67,
+         "marks_s": [20.96, 21.32, 21.70, 22.01, 22.46, 22.80, 23.17, 23.51]},
+        {"kind": "steady", "start_s": 23.68, "end_s": 26.85,
+         "marks_s": [23.89, 24.24, 24.52, 24.82, 25.14, 25.55, 25.85, 26.23, 26.58]}
+      ],
+      "unclear": [[19.4, 20.83], [26.85, 39.9]]
+    }
+  ]
+}

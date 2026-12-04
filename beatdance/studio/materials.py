@@ -1,5 +1,7 @@
 """Select saved recordings and provide a labeled, offline listening demo."""
 
+from bisect import bisect_right
+from functools import partial
 from hashlib import sha256
 from io import BytesIO
 from math import cos, sin, tau
@@ -10,6 +12,7 @@ from infra.store import Store
 
 from ..recordings import load_raw_csv
 from .experiments import ROPE_CANDIDATES
+from .guidance import VERSION as GUIDE_VERSION
 from .rhythm import PRESET, MotionSample, arrange, samples_from_frame
 from .running import RUNNING_CANDIDATES, running_demo
 from .sport import legacy_sport
@@ -18,6 +21,7 @@ from .sport import legacy_sport
 DEFAULT_ALGORITHM = PRESET
 ARRANGEMENT_ALGORITHMS = {
     DEFAULT_ALGORITHM: ("动作跟拍编曲 v1", arrange),
+    GUIDE_VERSION: ("个人节律引导 v1 · 双版对照", partial(arrange, guidance=True)),
     **ROPE_CANDIDATES,
     **RUNNING_CANDIDATES,
 }
@@ -46,6 +50,41 @@ RUN_DEMO = {
     "cues": [{"at_s": 0.5, "label": "第 1 小节"}, {"at_s": 0.5 + 64 * 60 / 168, "label": "第 17 小节"},
              {"at_s": 0.5 + 128 * 60 / 168, "label": "第 33 小节"}],
 }
+
+GUIDE_DEMO = {
+    **DEMO, "id": "demo-guidance", "title": "找回下一拍", "activity": "同一段跳绳 · 自由跟随与个人节律引导",
+    "default_algorithm": GUIDE_VERSION,
+    "cues": [{"at_s": time, "label": name} for time, name in (
+        (0, "自然起跳"), (6.5, "单次慢拍"), (8.5, "持续加速"), (15, "单次漏检"),
+        (16.45, "停跳"), (19.4, "重新入拍"))],
+}
+DEMOS = (DEMO, GUIDE_DEMO, STOP_DEMO, RUN_DEMO)
+
+
+def guidance_marks():
+    return read_json(Path(__file__).resolve().parents[2] / "data/examples/rope_guidance/marks.json")
+
+
+def guidance_demo_samples():
+    """Generate timestamped sensor packets from the hand-authored action score."""
+    sections = guidance_marks()["segments"]
+    actions = [stamp for section in sections for stamp in section["landings_ms"]]
+    omissions = {stamp for section in sections for stamp in section.get("suppress_imu_ms", [])}
+    for stamp in range(0, 26701, 10):
+        preceding = bisect_right(actions, stamp) - 1
+        left = actions[preceding] if preceding >= 0 else 0
+        right = actions[preceding + 1] if preceding + 1 < len(actions) else 26820
+        active = stamp >= 250 and not 16445 <= stamp < 19400
+        if not active:
+            yield MotionSample(0, stamp / 1000, (0., 0., 1., 0., 0., 0.))
+            continue
+        if any(abs(stamp - missing) < 160 for missing in omissions):
+            # Keep wrist rotation present while the landing signature is missing.
+            yield MotionSample(0, stamp / 1000, (0., 0., 1., 105., 0., 0.))
+            continue
+        phase = tau * (stamp - left) / (right - left)
+        yield MotionSample(0, stamp / 1000, (0.16 * sin(phase), 0., 1.35 + .95 * cos(phase),
+                                              200 * sin(phase), 56 * cos(phase), 0.))
 
 
 class MaterialNotFound(LookupError):
@@ -128,7 +167,7 @@ class Materials:
             yield entry, None if has_samples else "只有表头，没有样本。"
 
     def listing(self, public_only=False):
-        available, skipped = [DEMO, STOP_DEMO, RUN_DEMO], []
+        available, skipped = list(DEMOS), []
         for entry, reason in (() if public_only else self.entries()):
             if reason is None:
                 available.append(entry)
@@ -149,11 +188,14 @@ class Materials:
         if algorithm not in ARRANGEMENT_ALGORITHMS:
             raise ValueError("找不到这个编曲算法。")
         _, arrange_samples = ARRANGEMENT_ALGORITHMS[algorithm]
-        if key in {demo["id"] for demo in (DEMO, STOP_DEMO, RUN_DEMO)}:
-            material = next(demo for demo in (DEMO, STOP_DEMO, RUN_DEMO) if demo["id"] == key)
+        if key in {demo["id"] for demo in DEMOS}:
+            material = next(demo for demo in DEMOS if demo["id"] == key)
             self.check_mode(material, algorithm)
             if material is RUN_DEMO:
                 result = running_demo(algorithm.removeprefix("running-"))
+            elif material is GUIDE_DEMO:
+                result = arrange_samples(guidance_demo_samples())
+                result["annotations"] = guidance_marks()
             else:
                 result = arrange_samples(demo_samples() if material is DEMO else stop_demo_samples())
             return {

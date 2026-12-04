@@ -1,0 +1,18 @@
+{
+  "aligned": true,
+  "sync": "Hand-authored fixture on the generated IMU clock. All values are integer milliseconds.",
+  "source": "synthetic design annotations",
+  "segments": [
+    {"label": "自然起跳与匀速", "kind": "steady", "start_ms": 0, "end_ms": 6500,
+     "landings_ms": [500, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500, 5000, 5500, 6000, 6500]},
+    {"label": "单次慢拍后返回", "kind": "late", "start_ms": 6501, "end_ms": 8500,
+     "landings_ms": [7090, 7500, 8000, 8500]},
+    {"label": "持续提速", "kind": "speed-up", "start_ms": 8501, "end_ms": 14900,
+     "landings_ms": [8985, 9455, 9910, 10350, 10775, 11195, 11615, 12035, 12455, 12875, 13295, 13715, 14135, 14555]},
+    {"label": "单次漏检", "kind": "miss", "start_ms": 14901, "end_ms": 16300,
+     "landings_ms": [14975, 15395, 15815, 16235], "suppress_imu_ms": [15395]},
+    {"label": "停跳", "kind": "rest", "start_ms": 16445, "end_ms": 19399, "landings_ms": []},
+    {"label": "复跳重入", "kind": "reentry", "start_ms": 19400, "end_ms": 26400,
+     "landings_ms": [19800, 20340, 20880, 21420, 21960, 22500, 23040, 23580, 24120, 24660, 25200, 25740, 26280]}
+  ]
+}

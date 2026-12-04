@@ -36,6 +36,11 @@
           <div id="beat-lights" class="beat-lights" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
           <div id="tone-display"><label for="live-tone">音色亮度</label>
           <meter id="live-tone" min="0" max="1" value="0"></meter></div>
+          <div class="guide-meter" id="guide-meter" hidden>
+            <p id="guide-state" role="status">正在听你的节奏</p>
+            <output id="guide-output">—</output><span> BPM · 音乐速度</span>
+            <progress id="guide-progress" aria-label="初始节律的候选间隔" max="9" value="0"></progress>
+          </div>
         </div>
       </section>
       <section class="panel session-panel" aria-labelledby="devices-title">
@@ -57,9 +62,10 @@
       </section>
     </div>
     <section class="panel session-panel" aria-labelledby="instrument-title">
-      <h2 id="instrument-title">我的乐器</h2>
+        <h2 id="instrument-title">我的乐器</h2>
       <div class="form-row">
         <label>运动项目 <select id="live-sport"><option value="jump-rope">↻ 跳绳</option><option value="running">›› 跑步</option></select></label>
+        <label id="rope-mode-label">跳绳模式 <select id="rope-mode"><option value="personal-guide">个人节律引导</option><option value="motion">自由跟随</option></select></label>
         <label id="running-style-label" hidden>跑步编曲 <select id="running-style"></select></label>
       </div>
       <div class="motion-primer" id="motion-primer" data-sport="jump-rope">
@@ -119,7 +125,9 @@
       </div>
       <div class="button-row">
         <button type="button" id="start-take" class="primary">开始演奏</button>
+        <button type="button" id="mute-take" aria-pressed="false">静音</button>
         <button type="button" id="pause-take">暂停</button>
+        <button type="button" id="resync-take">重新找拍</button>
         <button type="button" id="mark-take">标记此处</button>
         <button type="button" id="end-take">结束并保存</button>
       </div>

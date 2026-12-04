@@ -3,8 +3,9 @@ import {account, ready, request} from "./local.js";
 import {createLightField} from "./cover.js";
 import {drumOnset, MIN_PITCH_DURATION, pitchTiming, renderWav, type Beat, type Cue} from "./audio.js";
 import {compareTiming, readMarks, type Marks, type TimingReport} from "./timing.js";
+import {guideLabel} from "./guidance.js";
 
-type Variant = "motion" | "fixed-tempo" | "fixed-tone";
+type Variant = "motion" | "fixed-tempo" | "fixed-tone" | "personal-guide";
 type Lock = "waiting" | "seeking" | "locked" | "lost" | "ended";
 interface Material {
   id: string;
@@ -14,6 +15,7 @@ interface Material {
   mode: Sport | null;
   synthetic: boolean;
   cues: Array<{at_s: number; label: string}>;
+  default_algorithm?: string;
 }
 interface Composition {
   material: Material;
@@ -26,6 +28,7 @@ interface Composition {
   sections?: Array<{at_s: number; section: string}>;
   raw_sha256?: string;
   spans: Array<{rate_hz: number | null}>;
+  guidance?: {decisions: Array<{at_s: number; reason: string}>};
 }
 interface Materials {
   available: Material[];
@@ -78,6 +81,7 @@ let resumeAfterMix = false;
 let catalog: Materials;
 let timingRequest = 0;
 let timing: {marks: Marks; report: TimingReport; baseline_algorithm: string} | null = null;
+let displayedMarkers: {at_s: number; label: string}[] = [];
 
 const hero = document.querySelector<HTMLElement>(".hero")!;
 const lightField = createLightField(element<HTMLCanvasElement>("sculpture"));
@@ -212,13 +216,14 @@ function updateStage(time: number) {
   cursor.style.left = (duration ? time / duration * 100 : 0) + "%";
   scanBand.style.left = cursor.style.left;
   const state = composition?.states.findLast(entry => entry.at_s <= time);
-  const beat = state?.state === "locked"
-    ? audible.findLast(entry => entry.target_s <= time && entry.target_s >= state.at_s)
-    : undefined;
+  const guide = variant === "personal-guide" ? composition?.guidance?.decisions : undefined;
+  const entry = guide?.findLast(item => item.at_s <= time && ["entry", "reentry", "motion_stopped", "gap", "restart", "end_of_recording"].includes(item.reason));
+  const active = guide ? entry?.reason === "entry" || entry?.reason === "reentry" : state?.state === "locked";
+  const beat = active ? audible.findLast(item => item.target_s <= time && item.target_s >= (entry?.at_s ?? state?.at_s ?? 0)) : undefined;
   const struck = beat && !audio.paused && time - beat.target_s < .16 && time < (beat.cutoff_s ?? duration);
   scanBand.classList.toggle("struck", Boolean(struck));
   lightField.setPlayhead(time, time === 0 && audio.paused);
-  const activeCue = composition?.material.cues.findLastIndex(cue => cue.at_s <= time);
+  const activeCue = displayedMarkers.findLastIndex(cue => cue.at_s <= time);
   Array.from(cueButtons.children).forEach((button, index) => {
     const current = String(index === activeCue);
     if (button.getAttribute("aria-current") !== current) button.setAttribute("aria-current", current);
@@ -235,8 +240,10 @@ function updateStage(time: number) {
   if (songDetail !== songLabel.textContent) songLabel.textContent = songDetail;
   const stateElement = element("state");
   const interruption = state?.reason === "gap" ? "断流" : state?.reason === "restart" ? "重启" : "";
-  stateElement.textContent = state ? [lockLabels[state.state], interruption].filter(Boolean).join(" · ") : "等待素材";
-  stateElement.dataset.lock = state?.state || "";
+  const guideState = guide?.findLast(item => item.at_s <= time);
+  stateElement.textContent = guide ? guideLabel(guideState?.reason ?? "listening")
+    : state ? [lockLabels[state.state], interruption].filter(Boolean).join(" · ") : "等待素材";
+  stateElement.dataset.lock = guide ? active ? "locked" : "seeking" : state?.state || "";
   element("tempo").textContent = beat ? String(Math.round(beat.drum_bpm)) : "—";
   const tone = beat ? Math.round(beat.brightness * 100) : 0;
   element("brightness").textContent = beat ? String(tone) : "—";
@@ -359,6 +366,7 @@ async function loadComposition(keepPosition = false) {
   element("melody-key").hidden = true;
   resumeAfterMix = false;
   cueButtons.hidden = true;
+  displayedMarkers = [];
   element("summary").textContent = "";
   element("source").textContent = "素材";
   element("activity").textContent = "";
@@ -376,14 +384,18 @@ async function loadComposition(keepPosition = false) {
     element("activity").textContent = material.activity;
     element("tempo-label").textContent = material.mode === "running" ? "逐步节拍" : "节拍速度";
     seek.max = String(composition.duration_s);
-    cueButtons.replaceChildren(...material.cues.map(cue => {
+    const guideCues = (composition.guidance?.decisions ?? [])
+      .filter(item => ["entry", "change_start", "change_settled", "motion_stopped", "reentry"].includes(item.reason))
+      .map(item => ({at_s: item.at_s, label: guideLabel(item.reason)}));
+    displayedMarkers = material.cues.length ? material.cues : guideCues;
+    cueButtons.replaceChildren(...displayedMarkers.map(cue => {
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = clockTime(cue.at_s) + "  " + cue.label;
       button.addEventListener("click", () => setPosition(cue.at_s));
       return button;
     }));
-    cueButtons.hidden = !material.cues.length;
+    cueButtons.hidden = !displayedMarkers.length;
     if (!composition.variants[variant]) variant = "motion";
     for (const radio of radios) {
       const offered = Boolean(composition.variants[radio.value as Variant]);
@@ -394,7 +406,7 @@ async function loadComposition(keepPosition = false) {
     element("mix-title").textContent = variants.hidden ? "试听与导出" : "对照试听";
     variants.disabled = log.disabled = false;
     saveWork.disabled = !account;
-    timingPanel.hidden = !composition.algorithm.startsWith("rope-clock-");
+    timingPanel.hidden = !composition.algorithm.startsWith("rope-clock-") && !composition.guidance;
     await loadMix(false);
   } catch (error) {
     if (request !== compositionRequest) return;
@@ -499,10 +511,11 @@ marksInput.addEventListener("change", async () => {
   try {
     const marks = readMarks(await file.text(), candidate.duration_s);
     const params = new URLSearchParams({id: candidate.material.id, algorithm: catalog.default_algorithm});
-    const baseline = await readJson<Composition>("/api/composition?" + params);
+    const baseline = candidate.guidance ? candidate : await readJson<Composition>("/api/composition?" + params);
     if (request !== timingRequest) return;
     if (baseline.raw_sha256 !== candidate.raw_sha256) throw new Error("原始记录有变动，请重新载入素材。");
-    const report = compareTiming(marks, baseline.variants.motion ?? [], candidate.variants.motion ?? []);
+    const report = compareTiming(marks, baseline.variants.motion ?? [],
+      candidate.variants[candidate.guidance ? "personal-guide" : "motion"] ?? []);
     timing = {marks, report, baseline_algorithm: baseline.algorithm};
     showTiming(marks, report);
     message.textContent = marks.aligned
@@ -531,6 +544,8 @@ async function initialize() {
       return option;
     }));
     materialSelect.disabled = false;
+    const requested = new URLSearchParams(location.search).get("material");
+    if (requested && data.available.some(item => item.id === requested && item.mode)) materialSelect.value = requested;
     updateAlgorithmChoices();
     if (data.skipped.length) {
       element("skips").hidden = false;
@@ -549,13 +564,14 @@ async function initialize() {
 }
 
 function updateAlgorithmChoices() {
-  const running = catalog.available.find(item => item.id === materialSelect.value)?.mode === "running";
+  const material = catalog.available.find(item => item.id === materialSelect.value);
+  const running = material?.mode === "running";
   const previous = algorithmSelect.value;
   algorithmSelect.replaceChildren(...catalog.algorithms
     .filter(item => catalog.running_algorithms.includes(item.id) === running)
     .map(item => new Option(item.label, item.id)));
-  algorithmSelect.value = [...algorithmSelect.options].some(option => option.value === previous) ? previous
-    : running ? catalog.default_running_algorithm : catalog.default_algorithm;
+  algorithmSelect.value = material?.default_algorithm ?? ([...algorithmSelect.options].some(option => option.value === previous)
+    ? previous : running ? catalog.default_running_algorithm : catalog.default_algorithm);
   algorithmSelect.disabled = false;
 }
 

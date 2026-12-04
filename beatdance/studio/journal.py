@@ -90,6 +90,18 @@ class Journal:
                 (receipt["kind"], encode(receipt), take_id, receipt["seq"]) for receipt in receipts
             ])
 
+    def assess(self, take_id, values):
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT snapshot,status FROM takes WHERE id=?", (take_id,)).fetchone()
+            if row is None:
+                raise LookupError("找不到现场演奏。")
+            snapshot = json.loads(row["snapshot"])
+            if row["status"] == "recording" or not snapshot.get("guidance_version"):
+                raise ValueError("保存节律引导演奏后可填写自评。")
+            snapshot["assessment"] = values
+            db.execute("UPDATE takes SET snapshot=? WHERE id=?", (encode(snapshot), take_id))
+
     def list_takes(self):
         with self.connect() as db:
             return [dict(row) for row in db.execute(

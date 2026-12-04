@@ -9,6 +9,7 @@ import numpy as np
 
 from ..counting import AXES, new_counter
 from ..waveform import MAX_PERIOD, MIN_PERIOD
+from .guidance import MODE, PARAMETERS, VERSION as GUIDE_VERSION, PersonalGuide, guide_orchestration
 from .song import SONG, pitched_beat
 
 
@@ -130,7 +131,8 @@ class RhythmReplay:
     recording is never used to set a tempo or normalize a control value.
     """
 
-    def __init__(self, *, clock=BeatClock, interval_window=3, guard=False, experiments=False):
+    def __init__(self, *, clock=BeatClock, interval_window=3, guard=False, experiments=False, guidance=False,
+                 initial_reference=None):
         self.counter = new_counter()
         self.max_gap = self.counter.landings.config.max_gap_s
         self.clocks = {
@@ -138,6 +140,7 @@ class RhythmReplay:
             "fixed-tempo": clock(fixed_period=60 / FIXED_BPM),
             "fixed-tone": clock(fixed_brightness=FIXED_BRIGHTNESS),
         }
+        self.guide = PersonalGuide(BeatClock(), initial=initial_reference) if guidance else None
         self.guard = guard
         self.guard_samples = deque()
         self.experiments = experiments
@@ -188,15 +191,19 @@ class RhythmReplay:
             self.open_span(sample, 0.0, "start")
         elif sample.segment != self.previous.segment:
             boundary = self.now + self.max_gap
+            if self.guide:
+                self.guide.stop(boundary, "restart")
             self.reset_pulse(boundary, "lost", "restart")
             self.offset = boundary - sample.device_s
             self.open_span(sample, boundary, "restart")
         elif sample.device_s - self.previous.device_s > self.max_gap + EPSILON:
+            if self.guide:
+                self.guide.stop(self.now + self.max_gap, "gap")
             self.reset_pulse(self.now + self.max_gap, "lost", "gap")
             self.open_span(sample, sample.device_s + self.offset, "gap")
         return sample.device_s + self.offset
 
-    def log_confirmations(self, events):
+    def log_confirmations(self, events, *, delayed=False, settled=False):
         for event in events:
             span = self.spans[event.span]
             offset = span["start_s"] - span["device_start_s"]
@@ -204,6 +211,9 @@ class RhythmReplay:
                 **asdict(event), "estimated_s": event.time_s + offset,
                 "available_s": self.now,
             })
+            if self.guide:
+                self.guide.observe(self.confirmations[-1], self.now, current=event.span == self.spans[-1]["id"],
+                                   batch=len(events) > 1, delayed=delayed, settled=settled)
 
     def observe_crossing(self, time, period, confirmed):
         if self.crossing is None:
@@ -241,7 +251,7 @@ class RhythmReplay:
         _, acceleration, rotation = zip(*self.guard_samples)
         return max(acceleration) - min(acceleration) < GUARD_ACCEL_RANGE and max(rotation) < GUARD_GYRO
 
-    def push(self, sample):
+    def push(self, sample, *, delayed=False):
         if self.finished:
             raise RuntimeError("cannot push a finished replay")
         self.now = self.advance_time(sample)
@@ -252,7 +262,7 @@ class RhythmReplay:
         span["end_s"] = self.now
         span["samples"] += 1
         confirmed = self.counter.push(sample.device_s, *sample.axes, segment=sample.segment)
-        self.log_confirmations(confirmed)
+        self.log_confirmations(confirmed, delayed=delayed)
         if self.experiments:
             fresh = any(event.span == span["id"] and event.source == "waveform"
                         and 0 <= self.now - (event.time_s + self.offset) <= 0.14 for event in confirmed)
@@ -260,7 +270,7 @@ class RhythmReplay:
                 clock.tick(self.now, span["id"], fresh, allow_pickup=len(self.intervals) < 2)
         gyro = hypot(*sample.axes[3:])
         self.gyro_samples.append((self.now, gyro))
-        missing_evidence = self.guard and self.missing_motion_evidence(sample.axes, gyro)
+        missing_evidence = (self.guard or self.guide is not None) and self.missing_motion_evidence(sample.axes, gyro)
         while self.gyro_samples[0][0] < self.now - 2 * MAX_PERIOD:
             self.gyro_samples.popleft()
         for hop in self.counter.last_hops:
@@ -273,14 +283,16 @@ class RhythmReplay:
                 if self.state == "lost":
                     self.transition("seeking", self.now, "motion_returned")
                 self.observe_crossing(hop.event_s + self.offset, hop.period_s, confirmed)
+        low, high = GYRO_ANCHORS
+        brightness = FIXED_BRIGHTNESS if self.gyro is None else float(np.clip((self.gyro - low) / (high - low), 0, 1))
+        if self.guide:
+            self.guide.tick(self.now, span["id"], self.gyro, brightness, quiet=missing_evidence, delayed=delayed)
         if self.state == "locked":
             quiet = self.quiet_since is not None and self.now - self.quiet_since >= self.max_gap
             overdue = self.now - self.crossing > self.period * 1.45
             if quiet or overdue:
                 self.reset_pulse(self.now, "lost", "motion_stopped")
                 return
-            low, high = GYRO_ANCHORS
-            brightness = FIXED_BRIGHTNESS if self.gyro is None else float(np.clip((self.gyro - low) / (high - low), 0, 1))
             for clock in self.clocks.values():
                 hold = (self.guard and clock.target is not None and
                         (missing_evidence or clock.target > self.crossing + self.period * 1.25))
@@ -290,7 +302,9 @@ class RhythmReplay:
         if self.previous is None:
             raise ValueError("只有表头，没有样本。")
         if not self.finished:
-            self.log_confirmations(self.counter.finish())
+            self.log_confirmations(self.counter.finish(), settled=True)
+            if self.guide:
+                self.guide.stop(self.now, "end_of_recording")
             self.reset_pulse(self.now, "ended", "end_of_recording")
             for span in self.spans:
                 elapsed = span["end_s"] - span["start_s"]
@@ -316,4 +330,11 @@ def arrange(samples, **options):
         result["cues"] = {name: clock.cues for name, clock in replay.clocks.items()}
     if replay.guard:
         result["held"] = {name: clock.held for name, clock in replay.clocks.items()}
+    if replay.guide:
+        guide = replay.guide
+        result["variants"][MODE] = [guide_orchestration(beat) for beat in guide.clock.beats]
+        result["missed"][MODE] = guide.clock.missed
+        result["guidance"] = {"version": GUIDE_VERSION, "parameters": asdict(PARAMETERS), "initial": guide.initial,
+                              "actions": guide.actions, "decisions": guide.decisions,
+                              "clock": {"timeline": "device_elapsed", "acknowledgements": "unknown"}}
     return result
