@@ -2,11 +2,75 @@
 
 from functools import partial
 from itertools import pairwise
+from statistics import median
 
-from ..running_steps import MAX_GAP_SECONDS, MAX_STEP_PERIOD, RunningCounter
+from ..running_rhythm import RunningRhythmCounter
+from ..running_steps import MAX_GAP_SECONDS, MAX_STEP_PERIOD, MIN_STEP_PERIOD, RunningCounter
 from .experiments import drum
-from .rhythm import EPSILON, FIXED_BRIGHTNESS, MAX_DURATION, TAIL
+from .rhythm import BeatClock, EPSILON, FIXED_BRIGHTNESS, MAX_DURATION, MIN_LEAD, SCHEDULE_AHEAD, TAIL
 from .song import PHRASE, SONG, pitched_note
+
+
+class RunningLiveReplay:
+    """Confirm impacts causally, then schedule at most one future beat per impact."""
+
+    max_gap = MAX_GAP_SECONDS
+
+    def __init__(self, style):
+        self.style = style
+        self.counter = RunningRhythmCounter()
+        self.clocks = {"motion": BeatClock()}
+        self.previous = None
+        self.states = []
+        self.confirmations = []
+        self.state = "seeking"
+        self.period = self.target = self.last_step = None
+        self.last_target = None
+        self.index = 0
+
+    def transition(self, state, reason):
+        if state != self.state:
+            self.state = state
+            self.states.append({"state": state, "reason": reason})
+
+    def push(self, sample):
+        if self.previous is None:
+            self.offset = sample.device_s
+        self.previous = sample
+        now = sample.device_s - self.offset
+        update = self.counter.push(sample.device_s, *sample.axes, segment=sample.segment)
+        for step in update.steps:
+            self.confirmations.append({"type": "step", "estimated_s": step - self.offset, "available_s": now})
+        for turn in update.arm_turns[len(update.arm_turns) - update.arm_cycles:]:
+            self.confirmations.append({"type": "arm", "estimated_s": turn - self.offset, "available_s": now})
+        self.swing_rate = update.swings_per_min
+        if update.steps and update.steps_per_min:
+            self.last_step = update.steps[-1] - self.offset
+            self.period = 60 / update.steps_per_min
+            self.target = self.last_step + self.period
+            self.transition("locked", "running_steps")
+        if self.last_step is not None and now - self.last_step > MAX_STEP_PERIOD:
+            self.target = None
+            self.index = 0
+            self.transition("lost", "steps_ended")
+        if self.target is None or self.target > now + SCHEDULE_AHEAD:
+            return
+        target, self.target = self.target, None
+        clock = self.clocks["motion"]
+        if self.last_target is not None and target - self.last_target < MIN_STEP_PERIOD * .8:
+            return
+        if target < now + MIN_LEAD - EPSILON:
+            clock.missed.append({"target_s": target})
+            return
+        bar, index = divmod(self.index, 4)
+        self.last_target = target
+        self.index += 1
+        drums, music, _ = running_beat(target, self.period, bar, index, self.style)
+        clock.beats.append({
+            "target_s": target, "bar": bar + 1, "beat": index + 1, "step_spm": 60 / self.period,
+            "drum_bpm": 60 / self.period, "brightness": FIXED_BRIGHTNESS, "gyro_dps": None,
+            "notes": drums, "music": music, "cancelled_s": None,
+        })
 
 
 def recorded_steps(samples):

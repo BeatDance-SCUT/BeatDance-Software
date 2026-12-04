@@ -1,3 +1,4 @@
+import {sports, sportName, runningStyles, type Sport} from "./sport.js";
 import {recordSleeve} from "./cover.js";
 import {renderWav, type Beat, type Cue} from "./audio.js";
 import {describe, drawChart, groupBars, nearestBar, type Bar} from "./analysis.js";
@@ -9,15 +10,15 @@ interface Summary {beats: number; bars: number; duration: number; effective_s: n
 interface Marker {at_s: number; kind: string; label: string}
 interface Content {
   beats: Beat[]; cues?: Cue[]; duration: number; song: boolean; source: string; preset: string;
-  profile?: Profile; markers?: Marker[]; unknown?: number; capture?: string; raw_hash?: string;
+  profile?: Profile; markers?: Marker[]; unknown?: number; sport: Sport | null; capture?: string; raw_hash?: string;
 }
 interface Entry {
   id: string; head: string; title: string; archived: number; favorite: number; updated: string; source: string;
-  preset: string; profile?: Profile; unknown: number; summary: Summary;
+  preset: string; profile?: Profile; unknown: number; sport: Sport | null; summary: Summary;
 }
 interface Export {id: string; format: string; size: number}
 interface Work extends Omit<Entry, "summary"> {
-  body: Content; revision: string; revisions: {id: string; created: string}[]; exports: Export[];
+  body: Content; record: string | null; revision: string; revisions: {id: string; created: string}[]; exports: Export[];
 }
 interface Reference {id: string; revision: string}
 
@@ -81,15 +82,15 @@ function chooseBar(bar: Bar) {
   input("range-start").value = String(bar.begin);
   input("range-end").value = String(bar.end);
   select("bar-select").value = bar.key;
-  element("chart-detail").textContent = describe(bar);
+  element("chart-detail").textContent = describe(bar, work?.body.sport);
   positionChart();
 }
 
-function describeStats(summary: Summary) {
+function describeStats(summary: Summary, sport: Sport | null) {
   const range = summary.tone ? summary.tone.map(level => Math.round(level * 100)).join("–") + "%" : "—";
   return summary.bars + " 小节 · " + summary.beats + " 拍 · 有效 " + summary.effective_s.toFixed(1) + " 秒 · "
-    + (summary.spm?.toFixed(0) ?? "—") + " 跳/分 · "
-    + (summary.bpm?.toFixed(0) ?? "—") + " BPM · 明亮度 " + range;
+    + (sport ? (summary.spm?.toFixed(0) ?? "—") + " " + sports[sport].unit + " · " : "")
+    + (summary.bpm?.toFixed(0) ?? "—") + " BPM" + (summary.tone ? " · 明亮度 " + range : "");
 }
 
 function drawList() {
@@ -99,6 +100,8 @@ function drawList() {
   list.replaceChildren();
   for (const entry of catalog) {
     if (!showArchived && entry.archived) continue;
+    const filter = select("work-sport").value;
+    if (filter !== "all" && filter !== (entry.sport ?? "unclassified")) continue;
     const search = [entry.title, entry.updated.slice(0, 10), entry.source, entry.profile?.profile,
       kitNames[entry.preset] ?? entry.preset].join(" ").toLocaleLowerCase();
     if (text && !search.includes(text)) continue;
@@ -111,7 +114,7 @@ function drawList() {
     const title = document.createElement("strong");
     title.textContent = (entry.favorite ? "★ " : "") + entry.title;
     const meta = document.createElement("small");
-    meta.textContent = entry.updated.slice(0, 10) + " · " + timeLabel(entry.summary.duration);
+    meta.textContent = sportName(entry.sport) + " · " + entry.updated.slice(0, 10) + " · " + timeLabel(entry.summary.duration);
     caption.append(title, meta);
     button.append(cover, caption);
     button.setAttribute("aria-pressed", String(entry.id === work?.id));
@@ -131,8 +134,17 @@ function buildEditor(detail: Work) {
   element("editor").hidden = false;
   element("work-title").textContent = detail.title;
   const body = detail.body;
+  const linked = element<HTMLAnchorElement>("linked-record");
+  linked.hidden = !detail.record;
+  if (detail.record) linked.href = "/rhythms?id=" + detail.record;
+  const running = body.sport === "running";
+  element("work-legend").textContent = (body.sport ? sports[body.sport].name + "频率（" + sports[body.sport].unit + "） · " : "")
+    + "伴奏 BPM" + (!running && body.beats.some(beat => beat.gyro_dps != null) ? " · 挥腕音色" : "");
+  select("new-kit").replaceChildren(...Object.entries(running ? runningStyles : kitNames)
+    .map(([key, label]) => new Option(label, key)));
+  element("freeze-label").hidden = element("mix-tone-label").hidden = running;
   const state = body.unknown ? " · " + body.unknown + " 拍无浏览器回执" : "";
-  element("work-meta").textContent = [body.source, body.profile?.profile, kitNames[body.preset] ?? body.preset]
+  element("work-meta").textContent = [sportName(body.sport), body.source, body.profile?.profile, runningStyles[body.preset] ?? kitNames[body.preset] ?? body.preset]
     .filter(Boolean).join(" · ") + state;
   input("work-name").value = detail.title;
   select("revision").replaceChildren(...detail.revisions.map((rev, i) =>
@@ -149,9 +161,9 @@ function buildEditor(detail: Work) {
   recordSleeve(element<HTMLCanvasElement>("record-cover"),
     currentEntry && detail.revision === detail.head ? currentEntry.summary : coverSummary, body.beats, body.duration);
   element("work-stats").textContent = detail.head === detail.revision && currentEntry
-    ? describeStats(currentEntry.summary) : bars.length + " 小节 · " + notes + " 拍 · " + body.duration.toFixed(2) + " 秒";
+    ? describeStats(currentEntry.summary, body.sport) : bars.length + " 小节 · " + notes + " 拍 · " + body.duration.toFixed(2) + " 秒";
   element("chart-detail").textContent = "点图可选中小节，也可使用下方的小节菜单。";
-  const rows = [...bars.map(bar => ({at: bar.begin, text: describe(bar)})),
+  const rows = [...bars.map(bar => ({at: bar.begin, text: describe(bar, body.sport)})),
     ...(body.markers ?? []).filter(marker => marker.kind === "mark" || /gap|paused|disconnect|lost/.test(marker.label))
       .map(marker => ({at: marker.at_s, text: timeLabel(marker.at_s) + " · " + markerLabel(marker.label)}))];
   element("bar-table").replaceChildren(...rows.sort((a, b) => a.at - b.at).map(row => {
@@ -182,7 +194,7 @@ function buildEditor(detail: Work) {
   }));
   const profile = body.profile;
   const comparisons = catalog.filter(entry => entry.id !== detail.id && profile?.profile_id
-    && entry.profile?.profile_id === profile.profile_id && entry.profile?.wear === profile.wear
+    && entry.sport === body.sport && entry.profile?.profile_id === profile.profile_id && entry.profile?.wear === profile.wear
     && entry.profile?.profile_version === profile.profile_version);
   select("compare-select").replaceChildren(new Option("选择对照", ""),
     ...detail.revisions.filter(rev => rev.id !== detail.revision).map(rev =>
@@ -289,7 +301,7 @@ function metadata(values: object) {
 }
 
 async function downloadExport(detail: Work, file: Export) {
-  download(await binary("/api/exports/" + file.id), detail.title.replace(/[<>:"/\\|?*]/g, "_") + "." + file.format);
+  download(await binary("/api/exports/" + file.id), detail.title.replace(/[<>:"/\\|?*]/g, "_") + "-" + (detail.body.sport ?? "unclassified") + "." + file.format);
 }
 
 async function exportWork(format: "wav" | "mid" | "json") {
@@ -348,14 +360,18 @@ action("export-midi", () => exportWork("mid"));
 action("export-pack", () => exportWork("json"));
 action("stats-csv", async () => {
   const [start, end] = timeRange();
-  const header = "time_s,span,bar,beat,jump_spm,drum_bpm,gyro_dps,brightness";
-  const rows = current().body.beats.filter(beat => beat.cancelled_s === null && start <= beat.target_s && beat.target_s < end)
-    .map(beat => [beat.target_s, beat.span, beat.bar, beat.beat, beat.jump_spm, beat.drum_bpm, beat.gyro_dps, beat.brightness].join(","));
-  download(new Blob([[header, ...rows].join("\r\n") + "\r\n"], {type: "text/csv"}), "BeatDance-Beats.csv");
+  const body = current().body;
+  const running = body.sport === "running";
+  const header = "time_s,span,bar,beat," + (running ? "step_spm,drum_bpm" : "jump_spm,drum_bpm,gyro_dps,brightness");
+  const rows = body.beats.filter(beat => beat.cancelled_s === null && start <= beat.target_s && beat.target_s < end)
+    .map(beat => [beat.target_s, beat.span, beat.bar, beat.beat, running ? beat.step_spm : beat.jump_spm, beat.drum_bpm,
+      ...(running ? [] : [beat.gyro_dps, beat.brightness])].join(","));
+  download(new Blob([[header, ...rows].join("\r\n") + "\r\n"], {type: "text/csv"}), "BeatDance-" + (body.sport ?? "unclassified") + "-Beats.csv");
 });
 
 input("query").oninput = drawList;
 input("archived").onchange = drawList;
+select("work-sport").onchange = drawList;
 input("range-start").oninput = input("range-end").oninput = positionChart;
 select("revision").onchange = () => void loadWork(current().id, select("revision").value).catch(status);
 select("bar-select").onchange = () => {
@@ -377,7 +393,7 @@ select("compare-select").onchange = async () => {
     const summary = catalog.find(entry => entry.id === other.id)?.summary;
     const otherBars = groupBars(other.body.beats, other.body.duration);
     element("compare-summary").textContent = other.title + " · " + (other.id !== current().id && summary
-      ? describeStats(summary) : otherBars.length + " 小节 · " + other.body.duration.toFixed(2) + " 秒");
+      ? describeStats(summary, other.body.sport) : otherBars.length + " 小节 · " + other.body.duration.toFixed(2) + " 秒");
   } catch (error) {status(error);}
 };
 input("package-file").onchange = async () => {
@@ -408,6 +424,21 @@ async function initialize() {
   await loadCatalog();
   const params = new URLSearchParams(location.search);
   const id = params.get("id") ?? catalog.find(entry => !entry.archived)?.id;
-  if (id) await loadWork(id, params.get("revision") ?? undefined);
+  if (id) {
+    await loadWork(id, params.get("revision") ?? undefined);
+    const s = Number(params.get("start")), e = Number(params.get("end"));
+    if (params.has("start") && Number.isFinite(s) && Number.isFinite(e) && e > s && work) {
+      input("range-start").value = String(Math.max(0, Math.min(s, work.body.duration - .04)));
+      input("range-end").value = String(Math.min(work.body.duration, Math.max(s + .04, e)));
+      positionChart();
+    }
+  }
 }
+window.addEventListener("studio-session-ended", () => {
+  renderIndex++;
+  work = undefined;
+  catalog = [];
+  renderCache.clear();
+  if (audioUrl) URL.revokeObjectURL(audioUrl);
+});
 void initialize().catch(status);

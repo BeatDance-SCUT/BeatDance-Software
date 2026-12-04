@@ -33,6 +33,7 @@ export interface Beat {
   target_s: number;
   cancelled_s: number | null;
   jump_spm?: number;
+  step_spm?: number;
   drum_bpm: number;
   brightness: number;
   gyro_dps: number | null;
@@ -127,6 +128,7 @@ function playPitchedNote(
   cutoff: number,
   duration: number,
   release = 0,
+  destination: AudioNode = context.destination,
 ) {
   const start = note.start_s;
   const {end, interrupted} = pitchTiming(note, cutoff, duration, release);
@@ -154,9 +156,10 @@ function playPitchedNote(
     envelope.gain.linearRampToValueAtTime(peak * 0.38 * (naturalEnd - hold) / fade, hold);
   }
   if (interrupted) envelope.gain.linearRampToValueAtTime(0, end);
-  oscillator.connect(envelope).connect(context.destination);
+  oscillator.connect(envelope).connect(destination);
   oscillator.start(start);
   oscillator.stop(end);
+  return oscillator;
 }
 
 function playDrum(context: BaseAudioContext, drums: ReturnType<typeof drumBuffers>,
@@ -258,6 +261,7 @@ export class LiveAudio {
   readonly context = new AudioContext({latencyHint: "interactive"});
   private volume = .85;
   private drums = drumBuffers(this.context);
+  private voices = songVoices(this.context);
   private bus = this.newBus();
   private scheduled = new Map<number, {at: number; end: number; nodes: AudioScheduledSourceNode[]}>();
 
@@ -285,9 +289,17 @@ export class LiveAudio {
   play(seq: number, beat: Beat, at: number) {
     const now = this.context.currentTime;
     if (this.context.state !== "running" || at < now + 0.012 || at > now + 0.30) return false;
-    const nodes = beat.notes.map(note => playDrum(this.context, this.drums, note,
+    const nodes: AudioScheduledSourceNode[] = beat.notes.map(note => playDrum(this.context, this.drums, note,
       at + drumOnset(beat, note) - beat.target_s, beat.brightness, this.bus));
-    const end = Math.max(at, ...beat.notes.map(note => at + drumOnset(beat, note) - beat.target_s + .18));
+    let end = Math.max(at, ...beat.notes.map(note => at + drumOnset(beat, note) - beat.target_s + .18));
+    for (const note of beat.music?.notes ?? []) {
+      const shift = at - beat.target_s;
+      const shifted = {...note, start_s: note.start_s + shift, end_s: note.end_s + shift};
+      const node = playPitchedNote(this.context, this.voices[note.voice ?? note.track], shifted,
+        shifted.end_s, shifted.end_s, 0, this.bus);
+      if (node) nodes.push(node);
+      end = Math.max(end, shifted.end_s);
+    }
     this.scheduled.set(seq, {at, end, nodes});
     for (const [key, group] of this.scheduled) if (group.end < now) this.scheduled.delete(key);
     return true;

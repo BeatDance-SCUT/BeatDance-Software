@@ -13,15 +13,17 @@
   <a class="skip-link" href="#main">跳到内容</a>
   <header class="mast"><div class="wrap top">
       <a class="brand" href="/" aria-label="BeatDance Studio"><b aria-hidden="true"><i></i><i></i><i></i><i></i></b>BeatDance <em>Studio</em></a>
-      <nav aria-label="工作区"><a href="/">素材编曲</a><a href="/live">现场演奏</a><a href="/works" aria-current="page">作品库</a><a href="/settings">设置</a></nav>
-      <button type="button" id="theme" aria-label="暗色主题" aria-pressed="false"><span class="theme-disc" aria-hidden="true"></span><span id="theme-label">亮色</span></button>
+      <nav aria-label="工作区"><a href="/">素材编曲</a><a href="/live">现场演奏</a><a href="/works" aria-current="page">作品库</a><a href="/settings">设置</a><a href="/rhythms">节律画像</a><a id="account-link" href="/account">登录</a></nav>
+      <div class="account-actions"><button type="button" id="logout" hidden>保存草稿并退出</button>
+      <button type="button" id="theme" aria-label="暗色主题" aria-pressed="false"><span class="theme-disc" aria-hidden="true"></span><span id="theme-label">亮色</span></button></div>
     </div></header>
   <main class="wrap" id="main">
     <section class="heading"><div><span class="folio-mark mark-works" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><h1>作品库<span class="brand-dot">.</span></h1><p>从演奏里选一段，听它的速度和音色，再另存一个版本。</p></div></section>
     <p id="work-status" class="session-message" role="status"></p>
     <div class="library-grid">
       <aside class="panel session-panel" aria-labelledby="catalog-title">
-        <h2 id="catalog-title">本机作品</h2>
+        <h2 id="catalog-title">我的作品</h2>
+        <label>运动 <select id="work-sport"><option value="all">全部运动</option><option value="jump-rope">↻ 跳绳</option><option value="running">›› 跑步</option><option value="unclassified">运动待分类</option></select></label>
         <label>检索 <input id="query" type="search" placeholder="标题、日期、来源或鼓组"></label>
         <label class="check-row"><input id="archived" type="checkbox">显示归档作品</label>
         <div id="work-list"></div>
@@ -35,7 +37,7 @@
       <div id="editor" hidden>
         <section class="panel session-panel" aria-labelledby="work-title">
           <div class="record-heading"><canvas id="record-cover" width="192" height="192" aria-hidden="true"></canvas>
-            <div><h2 id="work-title"></h2><p id="work-meta"></p></div></div>
+            <div><h2 id="work-title"></h2><p id="work-meta"></p><a id="linked-record" hidden>查看原运动记录</a></div></div>
           <div class="form-row">
             <label>版本 <select id="revision"></select></label>
             <label>作品名称 <input id="work-name" maxlength="100" required></label>
@@ -49,6 +51,7 @@
         </section>
         <section class="panel session-panel" aria-labelledby="analysis-title">
           <h2 id="analysis-title">我的节奏</h2>
+          <p id="work-legend" class="hint"></p>
           <p id="work-stats"></p>
           <div class="chart-key" aria-hidden="true"><span>跳速 / 伴奏速度</span><span>音色亮度</span></div>
           <canvas id="analysis-chart" class="analysis-chart" aria-hidden="true"></canvas>
@@ -73,8 +76,8 @@
           <div id="gain-controls" class="gain-controls"></div>
           <div class="form-row">
             <label class="check-row"><input id="work-song" type="checkbox">旋律与和声</label>
-            <label class="check-row"><input id="freeze-tone" type="checkbox">固定音色</label>
-            <label>固定明亮度 <input id="mix-tone" type="range" min="0" max="1" step=".01" value=".5"></label>
+            <label id="freeze-label" class="check-row"><input id="freeze-tone" type="checkbox">固定音色</label>
+            <label id="mix-tone-label">固定明亮度 <input id="mix-tone" type="range" min="0" max="1" step=".01" value=".5"></label>
           </div>
           <div class="button-row">
             <button type="button" id="play-work" class="primary">试听选段</button>
@@ -82,7 +85,7 @@
           </div>
           <details id="rearrange-options"><summary>用原始动作重编</summary>
             <div class="form-row">
-              <label>新鼓组 <select id="new-kit"></select></label>
+              <label>编曲 <select id="new-kit"></select></label>
               <button type="button" id="rearrange">生成独立版本</button>
             </div>
           </details>

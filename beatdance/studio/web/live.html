@@ -13,13 +13,14 @@
   <a class="skip-link" href="#main">跳到内容</a>
   <header class="mast"><div class="wrap top">
       <a class="brand" href="/" aria-label="BeatDance Studio"><b aria-hidden="true"><i></i><i></i><i></i><i></i></b>BeatDance <em>Studio</em></a>
-      <nav aria-label="工作区"><a href="/">素材编曲</a><a href="/live" aria-current="page">现场演奏</a><a href="/works">作品库</a><a href="/settings">设置</a></nav>
-      <button type="button" id="theme" aria-label="暗色主题" aria-pressed="false"><span class="theme-disc" aria-hidden="true"></span><span id="theme-label">亮色</span></button>
+      <nav aria-label="工作区"><a href="/">素材编曲</a><a href="/live" aria-current="page">现场演奏</a><a href="/works">作品库</a><a href="/settings">设置</a><a href="/rhythms">节律画像</a><a id="account-link" href="/account">登录</a></nav>
+      <div class="account-actions"><button type="button" id="logout" hidden>保存草稿并退出</button>
+      <button type="button" id="theme" aria-label="暗色主题" aria-pressed="false"><span class="theme-disc" aria-hidden="true"></span><span id="theme-label">亮色</span></button></div>
     </div></header>
   <main class="wrap" id="main">
     <section class="heading">
-      <div><span class="folio-mark mark-live" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><h1>现场演奏<span class="brand-dot">.</span></h1><p>认领腕带，让每次跳跃推进鼓曲。</p></div>
-      <div class="button-row"><a href="/stage" target="_blank" rel="noopener">只读投屏</a>
+      <div><span class="folio-mark mark-live" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><h1>现场演奏<span class="brand-dot">.</span></h1><p>选择运动，认领腕带，再开始录制。</p></div>
+      <div class="button-row"><button id="project" type="button" disabled>开启投屏</button><button id="stop-project" type="button" hidden>关闭投屏</button>
       <button type="button" id="stage-mode">舞台模式</button></div>
     </section>
     <div class="session-grid">
@@ -29,10 +30,10 @@
           <div class="badges"><span id="live-connection">正在连接</span><span id="live-state">等待</span></div>
           <p class="idle-title">等待拍点</p>
           <output class="live-bpm" id="live-tempo">—</output>
-          <span class="live-unit">BPM</span>
+          <span class="live-unit" id="live-unit">跳/分</span><output id="live-count" class="hint"></output>
           <div id="beat-lights" class="beat-lights" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-          <label for="live-tone">音色亮度</label>
-          <meter id="live-tone" min="0" max="1" value="0"></meter>
+          <div id="tone-display"><label for="live-tone">音色亮度</label>
+          <meter id="live-tone" min="0" max="1" value="0"></meter></div>
         </div>
       </section>
       <section class="panel session-panel" aria-labelledby="devices-title">
@@ -55,6 +56,13 @@
     </div>
     <section class="panel session-panel" aria-labelledby="instrument-title">
       <h2 id="instrument-title">我的乐器</h2>
+      <div class="form-row">
+        <label>运动项目 <select id="live-sport"><option value="jump-rope">↻ 跳绳</option><option value="running">›› 跑步</option></select></label>
+        <label id="running-style-label" hidden>跑步编曲 <select id="running-style"></select></label>
+      </div>
+      <p id="sport-wear" class="hint"></p>
+      <button id="run-trial" type="button" hidden>开始试跑</button>
+      <div id="rope-instrument">
       <div class="form-row">
         <label>演奏者 <select id="profile-select"><option value="">访客</option></select></label>
         <label>鼓组 <select id="preset-select"></select></label>
@@ -92,6 +100,7 @@
         </div>
         <p id="calibration-progress" role="status"></p>
       </details>
+    </div>
     </section>
     <section class="panel session-panel live-transport" aria-labelledby="take-title">
       <div>

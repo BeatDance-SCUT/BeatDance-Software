@@ -14,6 +14,8 @@ from ..recordings import load_raw_csv
 from .journal import encode
 from .profiles import DEFAULT_SNAPSHOT, PRESETS, finite, preset_beat, short_text
 from .rhythm import TAIL, arrange, samples_from_frame
+from .running import RUNNING_CANDIDATES
+from .sport import SPORTS, sport_id, work_sport
 
 WORK_SCHEMA = """
 CREATE TABLE IF NOT EXISTS sound_assets (
@@ -48,6 +50,8 @@ PITCH = {"melody", "harmony", "bass"}
 TRACKS = DRUMS | PITCH
 MAX_SECONDS = 601
 MAX_PACKAGE = 20_000_000
+PORTABLE_FIELDS = {"duration", "song", "beats", "cues", "source", "preset", "markers",
+                   "unknown", "decisions", "variant", "algorithm", "sport", "profile", "motion_offset"}
 
 
 def portable_digest(value):
@@ -87,6 +91,10 @@ def validate_note(note, pitched=False):
 
 def validate_content(body):
     checked_object(body, "作品")
+    if body.get("sport") is not None:
+        sport_id(body["sport"])
+    if not finite(body.get("motion_offset", 0), 0, MAX_SECONDS):
+        raise ValueError("原始动作片段起点无效。")
     duration = body.get("duration")
     if not finite(duration, .04, MAX_SECONDS):
         raise ValueError("作品时长无效。")
@@ -105,7 +113,7 @@ def validate_content(body):
                 or not finite(beat.get("beat"), 1, 16)):
             raise ValueError("节拍的时序、速度或音色无效。")
         last = beat["target_s"]
-        for key in ("jump_spm", "gyro_dps", "cutoff_s", "cancelled_s"):
+        for key in ("jump_spm", "step_spm", "gyro_dps", "cutoff_s", "cancelled_s"):
             if beat.get(key) is not None and not finite(beat[key], 0, 100_000):
                 raise ValueError("节拍参数无效。")
         notes = beat.get("notes")
@@ -161,7 +169,10 @@ def active_beats(take):
             continue
         beat = event["beat"]
         if receipt:
-            beat = {**beat, "cutoff_s": max(beat["target_s"], receipt["at_s"])}
+            cutoff = max(beat["target_s"], receipt["at_s"])
+            beat = {**beat, "cutoff_s": cutoff}
+            if beat.get("music"):
+                beat["music"] = {**beat["music"], "cutoff_s": cutoff}
         beats.append(beat)
     reviewed = scheduled | {receipt["seq"] for receipt in take["receipts"] if receipt["kind"] == "missed"}
     return sorted(beats, key=lambda beat: beat["target_s"]), sum(event["seq"] not in reviewed for event in planned)
@@ -169,9 +180,10 @@ def active_beats(take):
 
 def summarize(body):
     observed = [b for b in body["beats"] if b.get("cancelled_s") is None]
-    cadences = [b["jump_spm"] for b in observed if b.get("jump_spm") is not None]
+    cadence_key = "step_spm" if work_sport(body) == "running" else "jump_spm"
+    cadences = [b[cadence_key] for b in observed if b.get(cadence_key) is not None]
     bars = {(beat["span"], beat["bar"]) for beat in observed}
-    levels = sorted(beat["brightness"] for beat in observed)
+    levels = sorted(beat["brightness"] for beat in observed if beat.get("gyro_dps") is not None)
     effective = sum(min(60 / b["drum_bpm"], max(0, body["duration"] - b["target_s"])) for b in observed)
     return {"beats": len(observed), "bars": len(bars), "duration": body["duration"], "effective_s": effective,
             "spm": median(cadences) if cadences else None, "bpm": median([b["drum_bpm"] for b in observed]) if observed else None,
@@ -241,13 +253,15 @@ def mix_content(base, request):
                if start <= mark["at_s"] < end]
     decisions = {"start": start, "end": end, "gains": gains, "tone": brightness, "song": song}
     return validate_content({**base, "beats": output, "cues": cues, "song": song, "duration": end - start,
-                             "markers": markers, "decisions": decisions})
+                             "markers": markers, "decisions": decisions,
+                             "motion_offset": base.get("motion_offset", 0) + start})
 
 
 class Works:
     def __init__(self, journal, materials):
         self.journal = journal
         self.materials = materials
+        self.records = None
         self.raw = journal.home / "raw"
         self.exports = journal.home / "exports"
         self.raw.mkdir(exist_ok=True)
@@ -266,7 +280,7 @@ class Works:
                 body = json.loads(entry.pop("body"))
                 result.append({**entry, "summary": summarize(body), "source": body.get("source"),
                                "profile": body.get("profile"), "preset": body.get("preset"),
-                               "unknown": body.get("unknown", 0)})
+                               "unknown": body.get("unknown", 0), "sport": work_sport(body)})
         return result
 
     def get(self, key, revision=None):
@@ -282,8 +296,9 @@ class Works:
                 raise LookupError("找不到该版本。")
             exports = [dict(x) for x in db.execute(
                 "SELECT id,format,size,hash,created FROM exports WHERE revision=? ORDER BY created DESC", (row["id"],))]
+        body = json.loads(row["body"])
         return {**dict(work), "revisions": revisions, "revision": row["id"], "exports": exports,
-                "body": json.loads(row["body"])}
+                "body": {**body, "sport": work_sport(body)}}
 
     def create(self, title, body, source_key=None):
         title = short_text(title, "作品名", 100)
@@ -332,14 +347,16 @@ class Works:
             raise ValueError("演奏结束后才能保存作品。")
         beats, unknown = active_beats(take)
         snapshot = take["snapshot"]
-        body = {"beats": beats, "cues": [], "duration": max(.05, take["duration"]), "song": False,
+        sport = snapshot.get("sport") or work_sport({"beats": beats})
+        body = {"beats": beats, "cues": [], "duration": max(.05, take["duration"]), "song": sport == "running",
+                "sport": sport, "algorithm": "live-running-v1" if sport == "running" else "live-loss-longer-v1",
                 "source": "恢复草稿" if take["status"] == "recoverable" else "现场版",
                 "unknown": unknown, "preset": snapshot.get("preset"), "profile": snapshot,
                 "capture": take["capture"] or None, "markers": [
                     {"at_s": event["at_s"], "label": event.get("label") or event.get("reason", ""), "kind": event["kind"]}
                     for event in take["events"] if event["kind"] in ("state", "mark")
                 ]}
-        name = "跳绳演奏 " + take["started"][:10]
+        name = SPORTS.get(sport, {}).get("name", "运动待分类") + "演奏 " + take["started"][:10]
         return self.create(name, body, "take:" + take_id)
 
     def from_material(self, key, algorithm, variant, song, profile=None):
@@ -350,8 +367,11 @@ class Works:
         if beats is None:
             raise ValueError("该素材没有此试听版本。")
         source_hash = result.get("raw_sha256")
+        if result["material"]["mode"] == "running" and profile:
+            profile = {**profile, "calibration": None, "wear": "右腕 · 跑步预设"}
         body = {"beats": beats, "cues": result.get("cues", {}).get(variant, []),
                 "duration": result["duration_s"], "song": song, "profile": profile, "preset": result["preset"],
+                "sport": result["material"]["mode"],
                 "source": result["material"]["source"], "capture": key if source_hash else None, "raw_hash": source_hash,
                 "markers": [{"at_s": item["at_s"], "label": item["reason"], "kind": "state"}
                             for item in result.get("states", [])], "variant": variant, "algorithm": algorithm}
@@ -371,11 +391,21 @@ class Works:
 
     def rearrange(self, work, data):
         preset = data.get("preset")
-        if not isinstance(preset, str) or preset not in PRESETS:
-            raise ValueError("找不到该鼓组。")
         body = work["body"]
+        sport = sport_id(work_sport(body))
+        choices = RUNNING_CANDIDATES if sport == "running" else PRESETS
+        if not isinstance(preset, str) or preset not in choices:
+            raise ValueError("请选择与运动类型一致的编曲。")
         raw = self.raw_bytes(body)
         frame = load_raw_csv(BytesIO(raw))
+        if sport == "running":
+            _, algorithm = RUNNING_CANDIDATES[preset]
+            result = algorithm(samples_from_frame(frame))
+            return {**body, "source": "动作重编", "preset": preset, "algorithm": preset, "song": True,
+                    "beats": result["variants"]["motion"], "cues": [], "unknown": 0,
+                    "duration": result["duration_s"], "motion_offset": 0, "decisions": {"preset": preset},
+                    "markers": [{"at_s": item["at_s"], "label": item["reason"], "kind": "state"}
+                                for item in result["states"]]}
         snapshot = {**DEFAULT_SNAPSHOT, **(body.get("profile") or {}), "preset": preset}
         result = arrange(samples_from_frame(frame), guard=True)
         notes = []
@@ -391,14 +421,13 @@ class Works:
                     bar += styled["beat"] == 1
                     notes.append({**styled, "bar": bar})
         return {**body, "source": "动作重编", "preset": preset, "song": False, "beats": notes, "cues": [],
-                "unknown": 0, "duration": result["duration_s"], "decisions": {"preset": preset},
+                "unknown": 0, "duration": result["duration_s"], "motion_offset": 0, "decisions": {"preset": preset},
                 "markers": [{"at_s": item["at_s"], "label": item["reason"], "kind": "state"}
                             for item in result["states"]]}
 
     def package(self, work, with_raw):
-        content = {key: value for key, value in work["body"].items()
-                   if key in {"duration", "song", "beats", "cues", "source", "preset", "markers",
-                              "unknown", "decisions", "variant", "algorithm"}}
+        content = {key: value for key, value in work["body"].items() if key in PORTABLE_FIELDS}
+        content["sport"] = work_sport(work["body"])
         profile = work["body"].get("profile") or {}
         content["profile"] = {k: profile[k] for k in ("calibration", "sensitivity", "preset", "sound_version") if k in profile}
         content["markers"] = [mark for mark in content.get("markers", []) if mark["kind"] == "state"]
@@ -409,6 +438,8 @@ class Works:
             if len(data) > 12_000_000:
                 raise ValueError("原始记录太大，无法附在作品包内。")
             package["raw"] = {"sha256": sha256(data).hexdigest(), "csv_base64": b64encode(data).decode("ascii")}
+            if self.records and (source := self.records.reference(work["body"].get("capture"))):
+                package["raw"].update({key: source[key] for key in ("started", "wear", "origin")})
         return {**package, "checksum": portable_digest(package)}
 
     def import_package(self, package):
@@ -423,7 +454,9 @@ class Works:
         asset = checked_object(package.get("asset"), "音源")
         if asset.get("sha256") != AUDIO_HASH or asset.get("manifest") != AUDIO_MANIFEST:
             raise ValueError("此设备缺少作品使用的音源版本。")
-        content = dict(validate_content(package.get("content")))
+        original = validate_content(package.get("content"))
+        content = {key: value for key, value in original.items() if key in PORTABLE_FIELDS}
+        content["sport"] = work_sport(content)
         data = package.get("raw")
         if data is not None:
             checked_object(data, "原始记录")
@@ -442,9 +475,9 @@ class Works:
             if not path.exists():
                 self.atomic_bytes(path, raw)
             content["raw_hash"] = raw_hash
-        else:
-            content.pop("raw_hash", None)
-        content.pop("capture", None)
+            if self.records and content["sport"] and data.get("origin") != "synthetic":
+                content["capture"] = self.records.import_csv(raw, content["sport"], data.get("started"),
+                                                             data.get("wear"))["capture"]
         # Portable settings can drive sound, but cannot assign a person on this PC.
         profile = checked_object(content.get("profile") or {}, "音色参数")
         content["profile"] = {key: profile[key] for key in ("calibration", "sensitivity") if key in profile}

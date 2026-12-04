@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>本机账户 · BeatDance Studio</title>
+  <link rel="stylesheet" href="/studio.css">
+  <link rel="stylesheet" href="/session.css">
+  <script type="module" src="/dist/account.js"></script>
+</head>
+<body>
+  <header class="mast"><div class="wrap top">
+    <a class="brand" href="/">BeatDance <em>Studio</em></a>
+    <nav aria-label="工作区"><a href="/">试听示例</a></nav>
+    <button id="theme" type="button" aria-pressed="false"><span id="theme-label">亮色</span></button>
+  </div></header>
+  <main class="wrap">
+    <section class="panel account-panel">
+      <h1>本机账户</h1>
+      <form id="credentials">
+        <label>操作 <select id="operation">
+          <option value="login">登录</option><option value="register">注册</option>
+          <option value="setup">初始化 admin</option><option value="recover">用恢复码重设密码</option>
+        </select></label>
+        <label>登录名 <input id="login" autocomplete="username" maxlength="32" required></label>
+        <label id="register-name" hidden>显示名 <input id="display-name" maxlength="48"></label>
+        <label id="code-label" hidden><span id="code-title">恢复码</span> <input id="code" autocomplete="off" maxlength="64"></label>
+        <label>密码 <input type="password" id="password" autocomplete="current-password" maxlength="128" required></label>
+        <p id="setup-help" class="hint" hidden>用 <code>--setup-admin</code> 启动 Studio，在启动终端获取一次性初始化码。</p>
+        <button type="submit" class="primary">继续</button>
+      </form>
+      <form id="rename-account" hidden>
+        <label>显示名 <input id="current-name" required maxlength="48"></label>
+        <button type="submit">保存显示名</button>
+        <button type="button" id="logout" hidden>保存草稿并退出</button>
+      </form>
+      <section id="offline-recovery" hidden>
+        <h2>保存你的离线恢复码</h2>
+        <p>这组恢复码只显示一次。请复制或抄下。重设密码后，旧码和旧登录会失效。</p>
+        <output id="recovery-value" class="recovery-value"></output>
+        <a class="action-link" id="after-account" href="/">进入工作区</a>
+      </section>
+      <p id="account-status" role="status"></p>
+    </section>
+  </main>
+</body>
+</html>

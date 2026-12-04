@@ -1,3 +1,4 @@
+import {sports, type Sport} from "./sport.js";
 import {type Beat} from "./audio.js";
 
 interface Marker {at_s: number; kind: string; label: string}
@@ -18,13 +19,15 @@ export function groupBars(beats: Beat[], duration: number): Bar[] {
   return bars;
 }
 
-export function describe(bar: Bar) {
+export function describe(bar: Bar, sport?: Sport | null) {
   const average = (values: number[]) => values.length
     ? Math.round(values.reduce((a, b) => a + b, 0) / values.length).toString() : "—";
-  return bar.label + " · " + average(bar.beats.flatMap(beat => beat.jump_spm ?? [])) + " 跳/分 · "
-    + average(bar.beats.map(beat => beat.drum_bpm)) + " BPM · 音色 "
+  const cadence = sport ? " · " + average(bar.beats.flatMap(beat =>
+    (sport === "running" ? beat.step_spm : beat.jump_spm) ?? [])) + " " + sports[sport].unit : "";
+  const tone = bar.beats.some(beat => beat.gyro_dps != null) ? " · 音色 "
     + average(bar.beats.map(beat => beat.brightness * 100)) + "% · 角速度 "
-    + average(bar.beats.flatMap(beat => beat.gyro_dps ?? [])) + " °/s";
+    + average(bar.beats.flatMap(beat => beat.gyro_dps ?? [])) + " °/s" : "";
+  return bar.label + cadence + " · " + average(bar.beats.map(beat => beat.drum_bpm)) + " BPM" + tone;
 }
 
 export function nearestBar(bars: Bar[], at: number) {
@@ -53,7 +56,7 @@ export function drawChart(canvas: HTMLCanvasElement, bars: Bar[], duration: numb
   const style = getComputedStyle(canvas);
   const color = (name: string) => style.getPropertyValue(name);
   const x = (time: number) => time * width / duration;
-  const maxSpeed = Math.max(160, ...bars.flatMap(bar => bar.beats.map(beat => Math.max(beat.drum_bpm, beat.jump_spm ?? 0))));
+  const maxSpeed = Math.max(160, ...bars.flatMap(bar => bar.beats.map(beat => Math.max(beat.drum_bpm, beat.step_spm ?? beat.jump_spm ?? 0))));
   const y = (level: number) => height - 15 - level * (height - 30);
   ctx.fillStyle = color("--tint");
   ctx.fillRect(x(selection[0]), 0, Math.max(0, x(selection[1]) - x(selection[0])), height);
@@ -94,9 +97,9 @@ export function drawChart(canvas: HTMLCanvasElement, bars: Bar[], duration: numb
     ctx.stroke();
     ctx.setLineDash([]);
   }
-  draw(beat => beat.jump_spm === undefined ? null : beat.jump_spm / maxSpeed, color("--accent"));
+  draw(beat => (beat.step_spm ?? beat.jump_spm) == null ? null : (beat.step_spm ?? beat.jump_spm)! / maxSpeed, color("--accent"));
   draw(beat => beat.drum_bpm / maxSpeed, color("--kick"), true);
-  draw(beat => beat.brightness, color("--hat"));
+  draw(beat => beat.gyro_dps == null ? null : beat.brightness, color("--hat"));
   ctx.fillStyle = color("--ink");
   ctx.fillRect(Math.min(width - 1, x(cursor)), 0, 1, height);
 }

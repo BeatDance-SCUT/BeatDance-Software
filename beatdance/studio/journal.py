@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import sqlite3
 
-JOURNAL_VERSION = 2
+JOURNAL_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS takes (
@@ -20,6 +20,16 @@ CREATE TABLE IF NOT EXISTS receipts (
     take_id TEXT NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL,
     PRIMARY KEY(take_id, seq, kind),
     FOREIGN KEY(take_id, seq) REFERENCES take_events(take_id, seq)
+);
+CREATE TABLE IF NOT EXISTS motion_records (
+    id TEXT PRIMARY KEY, capture TEXT UNIQUE, take_id TEXT UNIQUE REFERENCES takes(id),
+    source_key TEXT UNIQUE, started TEXT NOT NULL, sport TEXT, wear TEXT NOT NULL,
+    origin TEXT NOT NULL, stamp TEXT NOT NULL DEFAULT '', deleted INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS motion_period ON motion_records(sport, started);
+CREATE TABLE IF NOT EXISTS motion_summaries (
+    record_id TEXT NOT NULL REFERENCES motion_records(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(record_id, version)
 );
 """
 

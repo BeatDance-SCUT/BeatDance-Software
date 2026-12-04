@@ -12,7 +12,7 @@ npm --prefix beatdance/studio/web run build
 .\.venv\Scripts\python -m beatdance.studio
 ```
 
-在 Edge 或 Chrome 中打开 [本机编曲台](http://127.0.0.1:8765)。首次安装 Python 依赖见下文。前端构建后可离线使用。现场演奏、档案、作品库和备份均可在编曲台打开。现阶段从源码启动并在本机验收，后续部署到服务器。[本机开发与验收](docs/iterations/Studio本机开发与验收.md)。[第 1 期使用与验证](docs/iterations/Stage1.md)
+在 Edge 或 Chrome 中打开 [本机编曲台](http://127.0.0.1:8765)。前端构建后可离线试听示例，登录后可录制跳绳和跑步、保存作品并查看个人节律画像。旧工作区归入本机 `admin`。首次初始化时，在启动命令后加 `--setup-admin`，使用终端显示的一次性码设置密码。[本机开发与验收](docs/iterations/Studio本机开发与验收.md)
 
 ## 正式采集与算法工作台
 

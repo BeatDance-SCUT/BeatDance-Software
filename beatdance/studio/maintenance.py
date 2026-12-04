@@ -18,7 +18,7 @@ BACKUP_MAX = 350_000_000
 MANIFEST_MAX = 4_000_000
 NAME = re.compile(
     r"studio\.sqlite3|exports/[0-9a-f]{32}\.(?:wav|mid|json)|raw/[0-9a-f]{64}\.csv|"
-    r"recordings/\d{4}-\d\d-\d\d/[A-Za-z0-9_-]{1,80}/(?:imu_raw\.csv|session\.json)"
+    r"recordings/\d{4}-\d\d-\d\d/[A-Za-z0-9_-]{1,80}/[A-Za-z0-9_-]{1,80}\.[A-Za-z0-9]{1,10}"
 )
 
 
@@ -46,7 +46,7 @@ def verify_database(path):
             raise ValueError("备份缺少演奏索引。")
 
 
-def unpack_backup(source, target):
+def unpack_backup(source, target, *, personal=False):
     try:
         with ZipFile(source) as archive:
             entries = archive.infolist()
@@ -57,7 +57,8 @@ def unpack_backup(source, target):
             if manifest_entry is None or manifest_entry.file_size > MANIFEST_MAX:
                 raise ValueError("备份清单缺失或过大。")
             manifest = json.loads(archive.read(manifest_entry))
-            if not isinstance(manifest, dict) or manifest.get("format") != "beatdance-backup" or manifest.get("version") != 1:
+            kind = "beatdance-personal" if personal else "beatdance-backup"
+            if not isinstance(manifest, dict) or manifest.get("format") != kind or manifest.get("version") != 1:
                 raise ValueError("备份格式不受支持。")
             files = manifest.get("files")
             if (not isinstance(files, dict) or set(files) != set(by_name) or "studio.sqlite3" not in by_name
@@ -136,12 +137,12 @@ class Maintenance:
 
     def capture_files(self, key):
         path = self.works.materials.store.capture_path(key)
-        for name in ("imu_raw.csv", "session.json"):
-            file = path / name
-            if file.is_file():
-                yield "recordings/" + key + "/" + name, file
+        for file in path.glob("*"):
+            name = "recordings/" + key + "/" + file.name
+            if file.is_file() and not file.is_symlink() and NAME.fullmatch(name):
+                yield name, file
 
-    def backup(self, target, include_raw):
+    def backup(self, target, include_raw, *, personal=False):
         with TemporaryDirectory(dir=self.journal.home, prefix="backup-") as working:
             db = Path(working) / "studio.sqlite3"
             sqlite_copy(self.journal.path, db)
@@ -150,6 +151,13 @@ class Maintenance:
                 captures, raw_hashes = set(), set()
                 if include_raw:
                     captures.update(row[0] for row in snapshot.execute("SELECT capture FROM takes") if row[0])
+                    captures.update(item["key"] for item in self.works.materials.captures())
+                    captures.update(path.parent.relative_to(self.recordings).as_posix()
+                                    for path in self.recordings.glob("*/*/*")
+                                    if path.is_file() and NAME.fullmatch("recordings/" + path.relative_to(self.recordings).as_posix()))
+                    for path in self.works.raw.glob("*.csv"):
+                        if NAME.fullmatch("raw/" + path.name):
+                            raw_hashes.add(path.stem)
                 else:
                     snapshot.execute("UPDATE takes SET capture=''")
                 for key, raw in list(snapshot.execute("SELECT id,body FROM revisions")):
@@ -170,6 +178,10 @@ class Maintenance:
                         files["exports/" + path.name] = path
                     else:
                         snapshot.execute("DELETE FROM exports WHERE id=?", (key,))
+                if include_raw and not personal:
+                    for path in self.works.exports.glob("*"):
+                        if path.is_file() and NAME.fullmatch("exports/" + path.name):
+                            files["exports/" + path.name] = path
                 for key in captures:
                     files.update(self.capture_files(key))
                 for fingerprint in raw_hashes:
@@ -181,7 +193,7 @@ class Maintenance:
             if sum(path.stat().st_size for path in files.values()) > BACKUP_MAX:
                 raise ValueError("备份超过 350 MB，请先清理导出文件或取消附带原始数据。")
             with ZipFile(target, "w", compression=ZIP_DEFLATED, compresslevel=5) as archive:
-                manifest = {"format": "beatdance-backup", "version": 1, "created": utc_now(),
+                manifest = {"format": "beatdance-personal" if personal else "beatdance-backup", "version": 1, "created": utc_now(),
                             "include_raw": include_raw, "files": {}}
                 for name, path in files.items():
                     archive.write(path, name)

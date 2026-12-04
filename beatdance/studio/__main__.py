@@ -1,6 +1,8 @@
 """Local HTTP API and same-origin WebSocket for BeatDance Studio."""
 
 import argparse
+from base64 import b64decode
+from datetime import date, timedelta
 from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -13,6 +15,7 @@ from select import select
 from sqlite3 import Error as DatabaseError
 from time import monotonic
 from urllib.parse import parse_qs, urlsplit
+from zipfile import BadZipFile
 
 from websockets.datastructures import Headers
 from websockets.http11 import Request
@@ -20,19 +23,26 @@ from websockets.protocol import OPEN
 from websockets.server import ServerProtocol
 
 from ..paths import PROJECT_ROOT
+from .accounts import ADMIN, SESSION_SECONDS, Accounts, digest
 from .instance import InstanceLock
 from .journal import Journal, encode
+from .library import backup_library, before_upgrade, finish_upgrade, recover_library, stage_library
 from .live import RECOVERY_SECONDS, LiveStudio, identity
 from .maintenance import BACKUP_MAX, Maintenance, recover_before_start
-from .materials import DEFAULT_ALGORITHM, MaterialNotFound, Materials
+from .materials import DEFAULT_ALGORITHM, DEMO, RUN_DEMO, STOP_DEMO, Materials
 from .midi import midi_bytes
-from .profiles import PRESETS
+from .personal import restore_personal
+from .profiles import PRESETS, Profiles
+from .records import Records, records_csv
+from .sport import sport_id, work_sport
 from .works import MAX_PACKAGE, Works, mix_content
 
 
 WEB = Path(__file__).with_name("web")
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
+    "/account": ("account.html", "text/html; charset=utf-8"),
+    "/rhythms": ("rhythms.html", "text/html; charset=utf-8"),
     "/settings": ("settings.html", "text/html; charset=utf-8"),
     "/stage": ("stage.html", "text/html; charset=utf-8"),
     "/works": ("works.html", "text/html; charset=utf-8"),
@@ -40,30 +50,21 @@ ASSETS = {
     "/studio.css": ("studio.css", "text/css; charset=utf-8"),
     "/session.css": ("session.css", "text/css; charset=utf-8"),
 }
-for module in ("studio", "cover", "audio", "timing", "session", "local", "instrument", "works", "analysis", "settings", "stage"):
+for module in ("studio", "cover", "audio", "timing", "session", "local", "instrument", "works", "analysis", "settings", "stage", "account", "rhythms", "sport"):
     ASSETS[f"/dist/{module}.js"] = (f"dist/{module}.js", "text/javascript; charset=utf-8")
 
 
-class StudioServer(ThreadingHTTPServer):
-    def __init__(self, port, root=PROJECT_ROOT, *, home=None, recovery_seconds=RECOVERY_SECONDS):
-        super().__init__(("127.0.0.1", port), StudioHandler)
-        try:
-            root = Path(root).resolve()
-            home = Path(home or root / "data" / "studio").resolve()
-            recordings = root / "data" / "recordings"
-            self.instance = InstanceLock(home)
-            self.operations = RLock()
-            restore_result = recover_before_start(home, recordings)
-            self.materials = Materials(root)
-            self.journal = Journal(home)
-            self.recover_capture_metadata()
-            self.live = LiveStudio(self.journal, recordings, recovery_seconds)
-            self.works = Works(self.journal, self.materials)
-            self.maintenance = Maintenance(self.journal, self.works, recordings, restore_result)
-            self.token = token_urlsafe(32)
-        except BaseException:
-            self.server_close()
-            raise
+class Workspace:
+    def __init__(self, root, home, recordings, restore_result=None):
+        self.journal = Journal(home)
+        self.recordings = recordings
+        self.materials = Materials(root)
+        self.materials.store.recordings = recordings
+        self.profiles = Profiles(self.journal)
+        self.works = Works(self.journal, self.materials)
+        self.records = self.works.records = Records(self.journal, self.materials, self.works)
+        self.maintenance = Maintenance(self.journal, self.works, recordings, restore_result)
+        self.recover_capture_metadata()
 
     def recover_capture_metadata(self):
         from infra.store import read_json, write_json
@@ -79,6 +80,64 @@ class StudioServer(ThreadingHTTPServer):
                     write_json(path, {**meta, "status": "recovered"})
             except (OSError, ValueError):
                 continue
+
+
+class StudioServer(ThreadingHTTPServer):
+    def __init__(self, port, root=PROJECT_ROOT, *, home=None, recovery_seconds=RECOVERY_SECONDS):
+        super().__init__(("127.0.0.1", port), StudioHandler)
+        try:
+            self.root = Path(root).resolve()
+            self.home = Path(home or self.root / "data" / "studio").resolve()
+            recordings = self.root / "data" / "recordings"
+            self.instance = InstanceLock(self.home)
+            self.operations = RLock()
+            rollback = recover_library(self.home, recordings)
+            restore_result = recover_before_start(self.home, recordings)
+            if rollback:
+                restore_result = f"全库已还原。原有文件保存在 {rollback.name} 回滚目录。"
+            if not (self.home / "accounts.sqlite3").is_file():
+                before_upgrade(self.home, recordings)
+            self.accounts = Accounts(self.home)
+            admin = Workspace(self.root, self.home, recordings, restore_result)
+            finish_upgrade(self.home, recordings)
+            self.workspaces = {ADMIN: admin}
+            self.journal, self.works, self.maintenance = admin.journal, admin.works, admin.maintenance
+            self.live = LiveStudio(admin.journal, recordings, recovery_seconds)
+            self.live_access = None
+            self.live_client = None
+            self.stage_access = None
+            self.token = token_urlsafe(32)
+        except BaseException:
+            self.server_close()
+            raise
+
+    def workspace(self, account):
+        key = account["id"]
+        with self.operations:
+            if key not in self.workspaces:
+                home = self.home / "users" / key
+                self.workspaces[key] = Workspace(self.root, home, home / "recordings")
+            return self.workspaces[key]
+
+    def release_account(self, account=None, session=None):
+        with self.live.lock:
+            access = self.live_access
+            if not access or (account and access[0] != account) or (session and access[1] != session):
+                return
+            try:
+                self.live.finish(monotonic(), "recoverable")
+            except (ValueError, OSError, DatabaseError):
+                # The live journal already attempted to preserve a recoverable draft.
+                pass
+            finally:
+                self.live.release(self.live.controller, monotonic())
+                self.live.owner = None
+                self.live.last_id = None
+                self.live.error = None
+                self.live.recent.clear()
+                self.live_access = None
+                self.live_client = None
+                self.stage_access = None
 
     def server_close(self):
         try:
@@ -118,12 +177,25 @@ class StudioHandler(BaseHTTPRequestHandler):
                 and self.headers.get("Origin") in {None, f"http://{host}"}
                 and self.headers.get("Sec-Fetch-Site") not in {"cross-site", "same-site"})
 
-    def authorized(self):
-        token = self.headers.get("X-Studio-Token", "")
-        return compare_digest(token.encode(), self.server.token.encode())
+    def session_cookie(self):
+        jar = SimpleCookie(self.headers.get("Cookie", ""))
+        return jar["studio_session"].value if "studio_session" in jar else ""
+
+    def read_account(self):
+        return self.server.accounts.by_session(self.session_cookie())
+
+    def csrf(self, account=None):
+        return digest(self.server.token + self.session_cookie()) if account else self.server.token
 
     def forbidden(self):
         self.send_json({"error": "请从本机打开编曲台或刷新页面。"}, HTTPStatus.FORBIDDEN)
+
+    def require_account(self):
+        if not self.account:
+            self.send_json({"error": "请先登录。"}, HTTPStatus.UNAUTHORIZED)
+            return False
+        self.space = self.server.workspace(self.account)
+        return True
 
     def do_GET(self):
         if not self.allowed():
@@ -131,116 +203,209 @@ class StudioHandler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         params = parse_qs(url.query, keep_blank_values=True)
         try:
-            if url.path == "/api/materials":
-                self.send_json(self.server.materials.listing())
-            elif url.path == "/api/composition":
-                key = next((value for value in params.get("id", []) if value), "demo")
-                algorithm = params.get("algorithm", [DEFAULT_ALGORITHM])[0]
-                self.send_json(self.server.materials.composition(key, algorithm))
-            elif url.path == "/api/session":
-                self.send_json({"token": self.server.token}, headers=[
-                    ("Set-Cookie", f"studio_session={self.server.token}; Path=/api/stream; HttpOnly; SameSite=Strict")
-                ])
-            elif url.path == "/api/stream":
+            if url.path in ASSETS:
+                path, content_type = ASSETS[url.path]
+                return self.send_content((WEB / path).read_bytes(), content_type)
+            self.account = self.read_account()
+            if url.path == "/api/session":
+                public = ({k: self.account[k] for k in ("id", "login", "name", "preferences")}
+                          if self.account else None)
+                return self.send_json({"token": self.csrf(self.account), "account": public})
+            supplied = self.headers.get("X-Studio-Token")
+            if supplied is not None and not compare_digest(supplied.encode(), self.csrf(self.account).encode()):
+                return self.send_json({"error": "登录会话已变更。"}, HTTPStatus.UNAUTHORIZED)
+            if url.path == "/api/stream":
                 return self.stream(params)
-            elif url.path == "/api/clock":
+            if url.path in {"/api/materials", "/api/composition"}:
+                key = next((value for value in params.get("id", []) if value), "demo")
+                materials = self.server.workspace(self.account).materials if self.account else Materials(self.server.root)
+                if url.path == "/api/materials":
+                    return self.send_json(materials.listing(public_only=not self.account))
+                if not self.account and key not in {item["id"] for item in (DEMO, STOP_DEMO, RUN_DEMO)}:
+                    return self.require_account()
+                return self.send_json(materials.composition(key, params.get("algorithm", [DEFAULT_ALGORITHM])[0]))
+            if not self.require_account():
+                return
+            if url.path == "/api/clock":
                 self.send_json({"server_mono": monotonic()})
             elif url.path == "/api/profiles":
-                if not self.authorized():
-                    return self.forbidden()
                 profile = params.get("id", [None])[0]
-                self.send_json({"profiles": self.server.live.profiles.list(),
-                                "history": self.server.live.profiles.history(identity(profile)) if profile else [],
+                history = self.space.profiles.history(identity(profile)) if profile else []
+                if profile and not history:
+                    raise LookupError
+                self.send_json({"profiles": self.space.profiles.list(), "history": history,
                                 "presets": {key: value["name"] for key, value in PRESETS.items()},
                                 "patterns": {key: value["tracks"] for key, value in PRESETS.items()}})
-            elif url.path.startswith("/api/takes"):
-                if not self.authorized():
-                    return self.forbidden()
-                if url.path == "/api/takes":
-                    self.send_json(self.server.journal.list_takes())
-                else:
-                    self.send_json(self.server.journal.take(identity(url.path.removeprefix("/api/takes/"))))
+            elif url.path == "/api/takes":
+                self.send_json(self.space.journal.list_takes())
+            elif url.path.startswith("/api/takes/"):
+                self.send_json(self.space.journal.take(identity(url.path.removeprefix("/api/takes/"))))
             elif url.path.startswith(("/api/works", "/api/exports/")):
-                if not self.authorized():
-                    return self.forbidden()
                 self.read_work(url.path, params)
             elif url.path == "/api/storage":
-                if not self.authorized():
-                    return self.forbidden()
-                self.send_json(self.server.maintenance.storage())
-            elif url.path in ASSETS:
-                path, content_type = ASSETS[url.path]
-                self.send_content((WEB / path).read_bytes(), content_type)
+                self.send_json(self.space.maintenance.storage())
+            elif url.path.startswith("/api/rhythms"):
+                with self.server.operations:
+                    self.read_rhythms(url.path, params)
             else:
                 raise LookupError("找不到该页面。")
-        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+        except (ConnectionError, TimeoutError):
             return
-        except (LookupError, MaterialNotFound) as error:
-            self.send_json({"error": str(error)}, HTTPStatus.NOT_FOUND)
+        except LookupError:
+            self.send_json({"error": "找不到该资源。"}, HTTPStatus.NOT_FOUND)
         except (ValueError, OSError, DatabaseError) as error:
             self.bad_request(error)
 
     def do_POST(self):
-        if not self.allowed() or not self.authorized():
+        if not self.allowed():
             return self.forbidden()
         try:
-            path = urlsplit(self.path).path
-            if path == "/api/storage/restore":
-                return self.upload_backup()
-            if path.startswith("/api/wav/"):
-                with self.server.operations:
-                    return self.upload_wav(path)
-            if not path.startswith(("/api/live/", "/api/profiles/", "/api/works/", "/api/storage/")):
-                raise LookupError("找不到该操作。")
-            size = int(self.headers.get("Content-Length", 0))
-            limit = MAX_PACKAGE if path == "/api/works/import" else 32_768
-            if not 0 < size <= limit or self.headers.get_content_type() != "application/json":
-                raise ValueError("请求大小或格式无效。")
-            payload = json.loads(self.rfile.read(size))
-            if not isinstance(payload, dict):
-                raise ValueError("请求需要 JSON 对象。")
-            if path.startswith("/api/storage/"):
-                return self.manage_storage(path.removeprefix("/api/storage/"), payload)
-            if path.startswith("/api/works/"):
-                with self.server.operations:
-                    self.change_work(path.removeprefix("/api/works/"), payload)
-            elif path.startswith("/api/profiles/"):
-                profiles = self.server.live.profiles
-                action = path.removeprefix("/api/profiles/")
-                if action == "create":
-                    self.send_json({"id": profiles.create(payload.get("name"))})
-                elif action in {"save", "undo"}:
-                    profiles.change(identity(payload.get("id")), payload, undo=action == "undo")
-                    self.send_json({"ok": True})
-                else:
-                    raise LookupError("找不到档案操作。")
-            else:
-                self.send_json(self.server.live.command(path.removeprefix("/api/live/"), payload))
-        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            with self.server.operations:
+                self.post()
+        except (ConnectionError, TimeoutError):
             return
-        except LookupError as error:
-            self.send_json({"error": str(error)}, HTTPStatus.NOT_FOUND)
+        except LookupError:
+            self.send_json({"error": "找不到该资源。"}, HTTPStatus.NOT_FOUND)
         except (ValueError, OSError, RecursionError, DatabaseError) as error:
             self.bad_request(error)
 
+    def post(self):
+        self.account = self.read_account()
+        path = urlsplit(self.path).path
+        if not path.startswith("/api/account/") and not self.require_account():
+            return
+        if not compare_digest(self.headers.get("X-Studio-Token", "").encode(), self.csrf(self.account).encode()):
+            return self.forbidden()
+        if path == "/api/storage/restore":
+            return self.upload_backup()
+        if path.startswith("/api/wav/"):
+            return self.upload_wav(path)
+        limit = MAX_PACKAGE if path in {"/api/works/import", "/api/rhythms/import"} else 32_768
+        size = int(self.headers.get("Content-Length", 0))
+        if not 0 < size <= limit or self.headers.get_content_type() != "application/json":
+            raise ValueError("请求大小或格式无效。")
+        data = json.loads(self.rfile.read(size))
+        if not isinstance(data, dict):
+            raise ValueError("请求需要 JSON 对象。")
+        if path.startswith("/api/account/"):
+            self.change_account(path.removeprefix("/api/account/"), data)
+        elif path.startswith("/api/storage/"):
+            self.manage_storage(path.removeprefix("/api/storage/"), data)
+        elif path.startswith("/api/works/"):
+            self.change_work(path.removeprefix("/api/works/"), data)
+        elif path.startswith("/api/profiles/"):
+            action = path.removeprefix("/api/profiles/")
+            if action == "create":
+                self.send_json({"id": self.space.profiles.create(data.get("name"))})
+            elif action in {"save", "undo"}:
+                self.space.profiles.change(identity(data.get("id")), data, undo=action == "undo")
+                self.send_json({"ok": True})
+            else:
+                raise LookupError
+        elif path.startswith("/api/live/"):
+            self.live_command(path.removeprefix("/api/live/"), data)
+        elif path.startswith("/api/rhythms/"):
+            self.change_rhythms(path.removeprefix("/api/rhythms/"), data)
+        else:
+            raise LookupError
+
+    def change_account(self, action, data):
+        def cookie(value, age):
+            return [("Set-Cookie", f"studio_session={value}; Path=/; Max-Age={age}; HttpOnly; SameSite=Strict")]
+
+        if action in {"logout", "name", "preferences"}:
+            if not self.require_account():
+                return
+            if action == "logout":
+                self.server.accounts.revoke(self.account["session"])
+                self.server.release_account(session=self.account["session"])
+                return self.send_json({"ok": True}, headers=cookie("", 0))
+            if action == "preferences":
+                updates = {}
+                if data.get("theme") in ("dark", "light"):
+                    updates["theme"] = data["theme"]
+                if isinstance(choice := data.get("accessibility"), dict):
+                    updates["accessibility"] = {key: choice[key] for key in ("reduce", "hideLamps", "mute")
+                                                if type(choice.get(key)) is bool}
+                    volume = choice.get("volume")
+                    if type(volume) in (int, float) and 0 <= volume <= 1:
+                        updates["accessibility"]["volume"] = volume
+                preferences = {**json.loads(self.account["preferences"]), **updates}
+                with self.server.accounts.connect() as db:
+                    db.execute("UPDATE accounts SET preferences=? WHERE id=?", (encode(preferences), self.account["id"]))
+                return self.send_json({"ok": True})
+            result, _ = self.server.accounts.change(action, data, self.account)
+            return self.send_json(result)
+        if action not in {"login", "register", "setup", "recover"}:
+            raise LookupError
+        result, value = self.server.accounts.change(action, data, self.account)
+        if action == "recover":
+            self.server.release_account(account=result["account"]["id"])
+        if self.account:
+            self.server.release_account(session=self.account["session"])
+            self.server.accounts.revoke(self.account["session"])
+        self.send_json(result, headers=cookie(value, SESSION_SECONDS))
+
+    def live_command(self, action, data):
+        server, live = self.server, self.server.live
+        access = (self.account["id"], self.account["session"])
+        with live.lock:
+            if server.live_access and server.live_access != access:
+                if not live.take and not live.controller:
+                    server.release_account()
+                else:
+                    raise ValueError("设备使用中。")
+            if action == "control" and server.live_access != access:
+                live.journal, live.recordings, live.profiles = self.space.journal, self.space.recordings, self.space.profiles
+                server.live_access = access
+            if server.live_access != access:
+                raise LookupError
+            if action == "receipts" and (identity(data.get("client")) != server.live_client
+                                         or identity(data.get("id")) not in {live.last_id, live.take.id if live.take else None}):
+                raise LookupError
+            if action == "start":
+                sport_id(data.get("sport"))
+            if action.startswith("calibrate-") and data.get("sport") == "running":
+                raise ValueError("轻重挥校准仅适用于跳绳。")
+            if action.startswith("trial-") and data.get("sport") != "running":
+                raise ValueError("请先选择跑步。")
+            if action == "project":
+                if not live.take or live.controller != identity(data.get("client")):
+                    raise ValueError("请先开始本次运动。")
+                key = token_urlsafe(24)
+                server.stage_access = (live.take.id, live.lease_revision, key)
+                return self.send_json({"key": key})
+            if action == "stop-project":
+                if not live.take or live.controller != identity(data.get("client")):
+                    raise ValueError("请先取得演奏控制。")
+                server.stage_access = None
+                return self.send_json({"ok": True})
+            result = live.command(action, data)
+            if action == "control":
+                server.live_client = live.controller
+            if action in {"start", "end", "release", "handoff"}:
+                server.stage_access = None
+            self.send_json(result)
+
     def idle_storage(self):
-        if self.server.live.take:
+        if self.server.live.take and self.server.live.journal is self.space.journal:
             raise ValueError("请先结束演奏，再备份或还原。")
 
     def manage_storage(self, action, data):
-        maintenance = self.server.maintenance
+        maintenance = self.space.maintenance
         if action == "backup":
-            with NamedTemporaryFile(dir=self.server.journal.home, suffix=".zip", delete=False) as file:
+            with NamedTemporaryFile(dir=self.space.journal.home, suffix=".zip", delete=False) as file:
                 path = Path(file.name)
             try:
                 with self.server.operations, self.server.live.lock:
                     self.idle_storage()
-                    maintenance.backup(path, data.get("raw") is True)
+                    self.space.records.sync()
+                    maintenance.backup(path, data.get("raw") is True, personal=True)
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "application/zip")
                 self.send_header("Content-Length", str(path.stat().st_size))
                 self.send_header("Cache-Control", "no-store")
-                self.send_header("Content-Disposition", 'attachment; filename="BeatDance-backup.zip"')
+                self.send_header("Content-Disposition", 'attachment; filename="BeatDance-personal.zip"')
                 self.end_headers()
                 from shutil import copyfileobj
                 with path.open("rb") as stream:
@@ -255,10 +420,6 @@ class StudioHandler(BaseHTTPRequestHandler):
             with self.server.operations:
                 maintenance.clear_archived(identity(data.get("id")))
             self.send_json({"ok": True})
-        elif action == "cancel-restore":
-            with self.server.operations:
-                (self.server.journal.home / "pending-restore.zip").unlink(missing_ok=True)
-            self.send_json({"ok": True})
         else:
             raise LookupError("未知存储操作。")
 
@@ -266,7 +427,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         size = int(self.headers.get("Content-Length", 0))
         if not 0 < size <= BACKUP_MAX or self.headers.get_content_type() != "application/zip":
             raise ValueError("请选择 350 MB 以内的 BeatDance 备份 ZIP。")
-        with NamedTemporaryFile(dir=self.server.journal.home, suffix=".zip", delete=False) as file:
+        with NamedTemporaryFile(dir=self.space.journal.home, suffix=".zip", delete=False) as file:
             path = Path(file.name)
         try:
             with path.open("wb") as output:
@@ -279,34 +440,38 @@ class StudioHandler(BaseHTTPRequestHandler):
                     remaining -= len(data)
             with self.server.operations, self.server.live.lock:
                 self.idle_storage()
-                self.send_json(self.server.maintenance.stage(path))
+                self.space.records.sync()
+                self.send_json(restore_personal(self.space, path))
         finally:
             path.unlink(missing_ok=True)
 
     def read_work(self, path, params):
-        works = self.server.works
+        works = self.space.works
         if path == "/api/works":
             self.send_json(works.list())
         elif path.startswith("/api/works/"):
             revision = params.get("revision", [None])[0]
-            self.send_json(works.get(identity(path.removeprefix("/api/works/")),
-                                     identity(revision) if revision else None))
+            work = works.get(identity(path.removeprefix("/api/works/")), identity(revision) if revision else None)
+            self.send_json({**work, "record": self.space.records.link(work["body"].get("capture"))})
         elif path.startswith("/api/exports/"):
             export, target = works.exported(identity(path.removeprefix("/api/exports/")))
             mime = {"wav": "audio/wav", "mid": "audio/midi", "json": "application/json"}[export["format"]]
+            with self.space.journal.connect() as db:
+                row = db.execute("SELECT body FROM revisions WHERE id=?", (export["revision"],)).fetchone()
+            sport = work_sport(json.loads(row[0])) or "unclassified"
             self.send_content(target.read_bytes(), mime, headers=[
-                ("Content-Disposition", f'attachment; filename="BeatDance.{export["format"]}"')
+                ("Content-Disposition", f'attachment; filename="BeatDance-{sport}.{export["format"]}"')
             ])
         else:
             raise LookupError("找不到该作品接口。")
 
     def change_work(self, action, data):
-        works = self.server.works
+        works = self.space.works
         if action == "from-take":
             return self.send_json({"id": works.from_take(identity(data.get("id")))})
         if action == "from-material":
             profile = data.get("profile")
-            snapshot = self.server.live.profiles.snapshot(identity(profile)) if profile else None
+            snapshot = self.space.profiles.snapshot(identity(profile)) if profile else None
             material, algorithm = data.get("material"), data.get("algorithm", DEFAULT_ALGORITHM)
             if not isinstance(material, str) or not isinstance(algorithm, str):
                 raise ValueError("请选择素材和编曲算法。")
@@ -337,6 +502,46 @@ class StudioHandler(BaseHTTPRequestHandler):
             return self.send_json(works.export(key, base, identity(data.get("job")), kind, content))
         raise LookupError("未知作品操作。")
 
+    def read_rhythms(self, path, params):
+        records = self.space.records
+        parts = path.split("/")[3:]
+        if not parts or parts == ["csv"]:
+            def query(name, default):
+                return params.get(name, [default])[0]
+            today = date.today()
+            sport = query("sport", "jump-rope")
+            limit = query("limit", "")
+            rows = records.list(sport, query("from", (today - timedelta(days=29)).isoformat()),
+                                query("to", today.isoformat()), int(query("tz", 0)),
+                                min(100, max(1, int(limit))) if limit else None)
+            if parts:
+                return self.send_content(records_csv(rows, sport), "text/csv; charset=utf-8", headers=[
+                    ("Content-Disposition", f'attachment; filename="BeatDance-{sport}-records.csv"')])
+            return self.send_json(rows)
+        key = identity(parts[0])
+        if len(parts) == 1:
+            return self.send_json(records.detail(key))
+        if parts[1:] == ["baseline"]:
+            return self.send_json(records.baseline(key))
+        if parts[1:] == ["raw"]:
+            return self.send_content(records.raw(key), "text/csv", headers=[
+                ("Content-Disposition", 'attachment; filename="BeatDance-motion-raw.csv"')])
+        raise LookupError
+
+    def change_rhythms(self, action, data):
+        records = self.space.records
+        if action == "import":
+            value = data.get("csv")
+            if not isinstance(value, str) or len(value) > 16_000_000:
+                raise ValueError("请选择有效的运动 CSV（最大 12 MB）。")
+            return self.send_json(records.import_csv(b64decode(value, validate=True), data.get("sport"),
+                                                     data.get("started"), synthetic=data.get("synthetic") is True))
+        if action in {"delete", "classify"}:
+            sport = sport_id(data.get("sport")) if action == "classify" else None
+            records.change(identity(data.get("id")), sport)
+            return self.send_json({"ok": True})
+        raise LookupError
+
     def upload_wav(self, path):
         import io
         import wave
@@ -357,7 +562,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     raise ValueError("WAV 音频数据不完整。")
         except (wave.Error, EOFError) as error:
             raise ValueError("WAV 数据无效。") from error
-        self.send_json(self.server.works.export(key, revision, job, "wav", content))
+        self.send_json(self.space.works.export(key, revision, job, "wav", content))
 
     def bad_request(self, error):
         self.log_error("%s", error)
@@ -366,14 +571,16 @@ class StudioHandler(BaseHTTPRequestHandler):
 
     def stream(self, params):
         host = self.headers["Host"]
-        cookie = SimpleCookie(self.headers.get("Cookie", ""))
-        session = cookie.get("studio_session")
-        if session is None or not compare_digest(session.value.encode(), self.server.token.encode()):
-            return self.forbidden()
+        if not self.account:
+            return self.send_json({"error": "请先登录。"}, HTTPStatus.UNAUTHORIZED)
         viewer = params.get("view", [""])[0] == "stage"
+        stage_key = params.get("key", [""])[0]
         client = None if viewer else identity(params.get("client", [""])[0])
         key = params.get("id", [None])[0]
         since = max(0, int(params.get("since", [0])[0]))
+        access = (self.account["id"], self.account["session"])
+        if viewer and not self.projection_allowed(access, stage_key):
+            return self.send_json({"error": "找不到该资源。"}, HTTPStatus.NOT_FOUND)
         socket = self.connection
         protocol = ServerProtocol(origins=[f"http://{host}"], max_size=4096)
         request = Request(self.path, Headers(self.headers.items()))
@@ -393,6 +600,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         last_status = 0.0
         first = True
         visual = None
+        auth_check = 0
         try:
             while not live.stop.is_set() and protocol.state is OPEN:
                 readable, _, _ = select([socket], [], [], 0.015)
@@ -403,7 +611,27 @@ class StudioHandler(BaseHTTPRequestHandler):
                     protocol.receive_data(data)
                     protocol.events_received()
                     flush()
-                status, current, events = live.poll(client, key, since)
+                now = monotonic()
+                if now >= auth_check:
+                    auth_check = now + .25
+                    if not self.read_account():
+                        self.server.release_account(session=access[1])
+                        protocol.send_close(1008, "session ended")
+                        flush()
+                        break
+                with live.lock:
+                    if viewer and not self.projection_allowed(access, stage_key):
+                        protocol.send_close(1008, "projection ended")
+                        flush()
+                        break
+                    owned = self.server.live_access == access
+                    if owned and (viewer or self.server.live_client == client):
+                        status, current, events = live.poll(client, key, since)
+                    else:
+                        status = {"server_mono": now, "controller": False, "controller_busy": bool(
+                            live.controller or (live.take and not owned)), "state": "waiting", "sources": [], "calibrated": [],
+                            "id": None, "last_id": None, "packets": 0}
+                        current, events = None, []
                 if current != key:
                     key, since = current, 0
                 if events:
@@ -420,7 +648,8 @@ class StudioHandler(BaseHTTPRequestHandler):
                                 if event["kind"] == "beat":
                                     beat = event["beat"]
                                     visual = {"beat": beat["beat"], "bpm": beat["drum_bpm"],
-                                              "brightness": beat["brightness"]}
+                                              "brightness": beat["brightness"], "sport": status.get("sport"),
+                                              "cadence": beat.get("step_spm", beat.get("jump_spm"))}
                         payload = {"version": 1, "state": status["state"], "visual": visual}
                     else:
                         payload = {"version": 1, "status": status, "events": events, "backlog": first}
@@ -431,13 +660,26 @@ class StudioHandler(BaseHTTPRequestHandler):
             pass
         finally:
             with live.lock:
-                if client is not None and live.controller == client:
+                if client is not None and self.server.live_access == access and live.controller == client:
                     # A reconnect with the same id can renew before the lease expires.
                     live.expires = min(live.expires, monotonic() + 0.35)
 
 
+    def projection_allowed(self, access, key):
+        server = self.server
+        with server.live.lock:
+            return bool(server.live_access == access and server.live.take and server.live.controller
+                        and server.stage_access and server.stage_access[0] == server.live.take.id
+                        and server.stage_access[1] == server.live.lease_revision
+                        and compare_digest(server.stage_access[2].encode(), key.encode()))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--setup-admin", action="store_true", help="print a one-time admin setup code")
+    mode.add_argument("--backup-library", type=Path, metavar="ZIP", help="back up all accounts with Studio stopped")
+    mode.add_argument("--restore-library", type=Path, metavar="ZIP", help="stage an offline full-library restore")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--root", type=Path, default=PROJECT_ROOT, help="workspace containing data/recordings")
     parser.add_argument("--home", type=Path, help="directory for the local Studio database")
@@ -445,18 +687,35 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.recovery_seconds <= 300:
         parser.error("--recovery-seconds must be between 1 and 300")
-    if not (WEB / "dist" / "studio.js").is_file():
+    if not (args.backup_library or args.restore_library) and not (WEB / "dist" / "studio.js").is_file():
         parser.exit(1, "Build the frontend first: npm --prefix beatdance/studio/web ci "
                        "and npm --prefix beatdance/studio/web run build\n")
     try:
-        with StudioServer(args.port, args.root, home=args.home, recovery_seconds=args.recovery_seconds) as server:
+        if args.restore_library:
+            home = Path(args.home or args.root / "data" / "studio").resolve()
+            instance = InstanceLock(home)
+            try:
+                print(stage_library(home, args.root.resolve() / "data" / "recordings", args.restore_library))
+            finally:
+                instance.close()
+            return
+        with StudioServer(0 if args.backup_library else args.port, args.root, home=args.home,
+                          recovery_seconds=args.recovery_seconds) as server:
+            if args.backup_library:
+                if args.backup_library.suffix.lower() != ".zip" or args.backup_library.exists():
+                    raise ValueError("请选择尚不存在的 ZIP 文件作为全库备份。")
+                backup_library(server, args.backup_library.resolve())
+                print(args.backup_library.resolve())
+                return
             url = f"http://127.0.0.1:{server.server_port}"
+            if args.setup_admin:
+                print(f"Admin setup code: {server.accounts.setup_code()}", flush=True)
             print(f"BeatDance Studio  {url}", flush=True)
             try:
                 server.serve_forever()
             except KeyboardInterrupt:
                 pass
-    except (ValueError, OSError, DatabaseError) as error:
+    except (ValueError, OSError, DatabaseError, KeyError, BadZipFile) as error:
         parser.exit(1, f"{error}\n")
 
 

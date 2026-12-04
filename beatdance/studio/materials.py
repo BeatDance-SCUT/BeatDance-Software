@@ -4,13 +4,15 @@ from hashlib import sha256
 from io import BytesIO
 from math import cos, sin, tau
 from pathlib import Path
+from infra.store import read_json
 
 from infra.store import Store
 
-from ..recordings import capture_mode, load_raw_csv
+from ..recordings import load_raw_csv
 from .experiments import ROPE_CANDIDATES
 from .rhythm import PRESET, MotionSample, arrange, samples_from_frame
 from .running import RUNNING_CANDIDATES, running_demo
+from .sport import legacy_sport
 
 
 DEFAULT_ALGORITHM = PRESET
@@ -83,19 +85,31 @@ class Materials:
     def __init__(self, root):
         self.store = Store(root)
 
+    def captures(self):
+        captures = {item["key"]: item for item in self.store.captures()}
+        for raw in self.store.recordings.glob("*/*/imu_raw.csv"):
+            key = raw.parent.relative_to(self.store.recordings).as_posix()
+            captures.setdefault(key, {"key": key, "metadata": {}, "error": "缺少批次信息。"})
+        for key, item in sorted(captures.items(), reverse=True):
+            try:
+                path = self.store.capture_path(key) / "studio-sport.json"
+                if path.is_file():
+                    item["metadata"] = {**item["metadata"], **read_json(path)}
+            except (OSError, ValueError):
+                pass
+            yield item
+
     def entries(self):
-        for item in self.store.captures():
+        for item in self.captures():
             key, metadata = item["key"], item["metadata"]
             activity = str(metadata.get("labels", {}).get("activity") or "未标注动作")
-            synthetic = bool(metadata.get("synthetic")) or activity.startswith("synthetic")
+            synthetic = bool(metadata.get("synthetic")) or activity.lower().startswith(("synthetic", "合成"))
             entry = {
                 "id": key, "title": Path(key).name, "source": "合成记录" if synthetic else "本地记录",
-                "activity": activity, "synthetic": synthetic, "cues": [], "mode": capture_mode(metadata),
+                "activity": activity, "synthetic": synthetic, "cues": [], "mode": legacy_sport(metadata),
             }
-            if item["error"]:
+            if item["error"] and entry["mode"] is None:
                 yield entry, "无法读取批次信息。"
-                continue
-            if activity.startswith("静置"):
                 continue
             if metadata.get("status") == "recording":
                 yield entry, "采集尚未结束。"
@@ -113,9 +127,9 @@ class Materials:
                 continue
             yield entry, None if has_samples else "只有表头，没有样本。"
 
-    def listing(self):
+    def listing(self, public_only=False):
         available, skipped = [DEMO, STOP_DEMO, RUN_DEMO], []
-        for entry, reason in self.entries():
+        for entry, reason in (() if public_only else self.entries()):
             if reason is None:
                 available.append(entry)
             else:
@@ -160,5 +174,7 @@ class Materials:
 
     @staticmethod
     def check_mode(material, algorithm):
+        if material["mode"] is None:
+            raise ValueError("请先在节律画像中确认运动类型。")
         if (material["mode"] == "running") != (algorithm in RUNNING_CANDIDATES):
             raise ValueError("请选择与素材运动类型一致的编曲算法。")

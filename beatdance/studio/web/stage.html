@@ -16,10 +16,8 @@
       <h1 class="brand">BeatDance <em>Studio</em></h1>
       <div class="badges"><span id="stage-state">正在连接</span></div>
       <p class="idle-title">等待拍点</p>
-          <output class="live-bpm" id="stage-tempo">—</output><span class="live-unit">BPM</span>
+          <output class="live-bpm" id="stage-tempo">—</output><span class="live-unit" id="stage-unit"></span>
       <div class="beat-lights" id="stage-lamps" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-      <label for="stage-tone">音色亮度</label>
-      <meter id="stage-tone" min="0" max="1" value="0"></meter>
       <div class="projection-tools"><button type="button" id="theme" aria-label="暗色主题" aria-pressed="false"><span class="theme-disc" aria-hidden="true"></span><span id="theme-label">亮色</span></button><button id="full-stage" type="button">全屏投影</button></div>
     </div>
   </main>

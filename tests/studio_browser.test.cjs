@@ -16,20 +16,22 @@ async function udpMotion() {
   await new Promise(resolve => spare.bind(0, "127.0.0.1", resolve));
   const port = spare.address().port;
   await new Promise(resolve => spare.close(resolve));
-  let seq = 0, quiet = false;
+  let seq = 0, quiet = false, running = false;
   const began = performance.now();
   const send = () => {
     const elapsed = performance.now() - began;
     const phase = elapsed * Math.PI * 2 * 112 / 60_000;
-    const ax = quiet ? 0 : .16 * Math.sin(phase);
-    const az = quiet ? 1 : 1.35 + .95 * Math.cos(phase);
-    const gx = quiet ? 0 : 200 * Math.sin(phase);
-    const gy = quiet ? 0 : 56 * Math.cos(phase);
+    const ax = quiet || running ? 0 : .16 * Math.sin(phase);
+    const stride = elapsed % 360;
+    const az = quiet ? 1 : running ? (60 < stride && stride < 130 ? 4.6 : 1) : 1.35 + .95 * Math.cos(phase);
+    const gx = quiet || running ? 0 : 200 * Math.sin(phase);
+    const gy = quiet ? 0 : running ? 135 * Math.sin(elapsed * Math.PI * 2 / 720) : 56 * Math.cos(phase);
     socket.send(JSON.stringify({v: 1, seq, t_us: Math.round(elapsed * 1000), ax, ay: 0, az, gx, gy, gz: 0}), port, "127.0.0.1");
     seq += 1;
   };
   const timer = setInterval(send, 15);
-  return {port, quiet: enabled => {quiet = enabled;}, stop: () => {clearInterval(timer); socket.close();}};
+  return {port, running: () => {running = true;}, quiet: enabled => {quiet = enabled;},
+    stop: () => {clearInterval(timer); socket.close();}};
 }
 
 test("Studio desktop browser: offline edit, live recording, read-only stage, and backup", {skip: !base, timeout: 90_000}, async () => {
@@ -54,15 +56,30 @@ test("Studio desktop browser: offline edit, live recording, read-only stage, and
     const [file] = await Promise.all([page.waitForEvent("download"), page.locator(selector).click()]);
     assert.ok(file.suggestedFilename().endsWith(extension));
     const data = await fs.readFile(await file.path());
-    assert.equal(data.subarray(0, prefix.length).toString(), prefix);
+    assert.equal(data.subarray(0, Buffer.byteLength(prefix)).toString(), prefix);
     if (output) await file.saveAs(path.join(output, file.suggestedFilename()));
     return data;
   };
   const waitText = (page, selector, expected) => page.waitForFunction(
     ([id, text]) => document.querySelector(id)?.textContent.includes(text), [selector, expected], {timeout: 15_000, polling: 100});
   const source = await udpMotion();
+  async function register(page, name) {
+    await page.goto(base + "/account");
+    await page.locator("#operation").selectOption("register");
+    await page.locator("#login").fill(name);
+    await page.locator("#password").fill("browser-test-password");
+    await page.locator("#credentials button").click();
+    await page.locator("#recovery-value").waitFor({state: "visible"});
+    await page.locator("#after-account").click();
+    await page.waitForURL(base + "/");
+  }
   try {
-    await page.goto(base + "/");
+    await register(page, "browser-a-" + process.pid);
+    const secondAccount = await browser.newContext();
+    const secondPage = await secondAccount.newPage();
+    errors(secondPage);
+    await register(secondPage, "browser-b-" + process.pid);
+    assert.deepEqual(await (await secondAccount.request.get(base + "/api/works")).json(), []);
     for (const force of ["strong", "light"]) {
       await page.locator('[data-force="' + force + '"][type="button"]').click();
       assert.equal(await page.locator(".gesture-sequence").getAttribute("data-force"), force);
@@ -74,7 +91,7 @@ test("Studio desktop browser: offline edit, live recording, read-only stage, and
     const chosenTheme = await page.locator("html").getAttribute("data-theme");
     assert.notEqual(chosenTheme, firstTheme);
     await page.setViewportSize({width: 320, height: 720});
-    for (const route of ["/live", "/stage", "/works", "/settings", "/"]) {
+    for (const route of ["/live", "/stage", "/works", "/rhythms", "/settings", "/"]) {
       await page.goto(base + route);
       await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, chosenTheme);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), route);
@@ -109,14 +126,16 @@ test("Studio desktop browser: offline edit, live recording, read-only stage, and
     const other = await context.newPage();
     errors(other);
     await other.goto(base + "/live");
-    await waitText(other, "#control-status", "本页只读");
+    await waitText(other, "#control-status", "设备使用中");
     assert.equal(await other.locator("#audition").isDisabled(), true);
-    const stage = await context.newPage();
-    errors(stage);
-    await stage.goto(base + "/stage");
-    assert.equal(await stage.locator("audio, #take-control").count(), 0);
     await page.bringToFront();
     await page.locator("#start-take").click();
+    const [stage] = await Promise.all([page.waitForEvent("popup"), page.locator("#project").click()]);
+    errors(stage);
+    await stage.waitForURL(/\/stage\?key=/);
+    assert.equal(await stage.locator("audio, #take-control").count(), 0);
+    await secondPage.goto(stage.url());
+    await waitText(secondPage, "#stage-state", "投屏已结束");
     await waitText(page, "#live-state", "锁拍");
     await waitText(stage, "#stage-state", "锁拍");
     await stage.waitForFunction(() => /^\d+$/.test(document.querySelector("#stage-tempo").textContent), undefined, {polling: 100});
@@ -140,18 +159,63 @@ test("Studio desktop browser: offline edit, live recording, read-only stage, and
     await page.getByRole("button", {name: "打开为作品", exact: true}).first().click();
     await page.waitForURL(/\/works\?id=/);
     await waitText(page, "#work-meta", "现场版");
+    const privateWork = new URL(page.url()).searchParams.get("id");
+    const privateRecord = new URL(await page.locator("#linked-record").getAttribute("href"), base).searchParams.get("id");
+    assert.equal((await secondAccount.request.get(base + "/api/works/" + privateWork)).status(), 404);
+    assert.equal((await secondAccount.request.get(base + "/api/rhythms/" + privateRecord + "/raw")).status(), 404);
+    await page.locator("#linked-record").click();
+    await waitText(page, "#record-title", "跳绳");
+    await page.locator("#rhythm-summary").getByText("运动次数").waitFor();
+    const portraitCsv = await checkDownload("#rhythm-export", ".csv", "\ufeff");
+    assert.ok(portraitCsv.toString().includes(privateRecord));
+    await page.locator("#rhythm-sport").selectOption("running");
+    await waitText(page, "#rhythm-status", "没有符合条件");
+    assert.equal(await page.locator("#record-detail").isVisible(), false);
+    await page.locator("#rhythm-sport").selectOption("jump-rope");
+    await page.locator("#record-table button").first().click();
+    await waitText(page, "#record-title", "跳绳");
+    page.once("dialog", dialog => dialog.accept());
+    await page.locator("#delete-record").click();
+    await waitText(page, "#rhythm-status", "没有符合条件");
+    assert.ok(!(await checkDownload("#rhythm-export", ".csv", "\ufeff")).toString().includes(privateRecord));
+    await waitText(stage, "#stage-state", "投屏已结束");
 
     await page.goto(base + "/settings");
     await checkDownload("#backup", ".zip", "PK");
     await page.locator("#hide-lamps").check();
+    if (output) {
+      await page.bringToFront();
+      await page.setViewportSize({width: 390, height: 844});
+      await page.screenshot({path: path.join(output, "settings-mobile.png")});
+      await page.setViewportSize({width: 1360, height: 880});
+    }
     await page.goto(base + "/stage");
     assert.equal(await page.locator("#stage-lamps").evaluate(node => getComputedStyle(node).visibility), "hidden");
-    if (output) {
-      await page.screenshot({path: path.join(output, "stage-desktop.png")});
-      await page.setViewportSize({width: 390, height: 844});
-      await page.goto(base + "/settings");
-      await page.screenshot({path: path.join(output, "settings-mobile.png")});
-    }
+    await page.goto(base + "/");
+    await page.locator("#logout").click();
+    await page.waitForURL(base + "/account");
+    await other.waitForURL(base + "/account");
+    assert.equal((await context.request.get(base + "/api/works/" + privateWork)).status(), 401);
+    source.running();
+    await secondPage.goto(base + "/live?sport=running");
+    await waitText(secondPage, "#live-connection", "本机已连接");
+    await secondPage.locator("#take-control").click();
+    await waitText(secondPage, "#control-status", "本页可演奏");
+    await secondPage.locator("#port").fill(String(source.port));
+    await secondPage.locator("#listen").click();
+    await secondPage.locator("#claim").click();
+    await secondPage.locator("#run-trial").click();
+    await waitText(secondPage, "#live-count", "试跑");
+    await secondPage.locator("#run-trial").click();
+    await secondPage.locator("#start-take").click();
+    await waitText(secondPage, "#live-state", "锁拍");
+    await waitText(secondPage, "#live-unit", "步/分");
+    await delay(900);
+    await secondPage.locator("#end-take").click();
+    await secondPage.getByRole("button", {name: "打开为作品", exact: true}).first().click();
+    await waitText(secondPage, "#work-legend", "步/分");
+    assert.ok(!(await secondPage.locator("#work-legend").textContent()).includes("跳/分"));
+    await secondAccount.close();
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(outside, []);
     console.log("Live software receipts:", scheduled.length, "scheduled", log.receipts.length, "total");

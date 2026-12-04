@@ -1,7 +1,8 @@
+import {sports, sportName, runningStyles, type Sport} from "./sport.js";
 import {jumpPrint} from "./cover.js";
 import {LiveAudio, renderWav, type Beat} from "./audio.js";
 import {Instrument, type InstrumentStatus} from "./instrument.js";
-import {download, element, openSession, preferences, request, timeLabel} from "./local.js";
+import {download, element, openSession, preferences, ready, request, scopedKey, sessionChanged, timeLabel} from "./local.js";
 
 interface Source {ip: string; gyro_dps: number}
 interface Status extends InstrumentStatus {
@@ -20,6 +21,12 @@ interface Status extends InstrumentStatus {
   started_mono: number | null;
   server_mono: number;
   recovery_seconds: number;
+  sport: Sport | null;
+  count: number;
+  cadence: number | null;
+  arm_count: number;
+  swing_rate: number | null;
+  trial?: {count: number; cadence: number | null} | null;
   saved?: string;
 }
 interface LiveEvent {
@@ -40,7 +47,7 @@ interface Receipt {
   reason?: string;
 }
 interface Take {
-  snapshot: string | {profile: string};
+  snapshot: string | {profile: string; sport?: Sport};
   id: string;
   started: string;
   status: string;
@@ -81,6 +88,32 @@ let startKey: string | undefined;
 let shownLast: string | null = null;
 let previewUrl: string | undefined;
 const pending = new Map<string, Receipt[]>();
+const sportField = element<HTMLSelectElement>("live-sport");
+const styleField = element<HTMLSelectElement>("running-style");
+const project = element<HTMLButtonElement>("project");
+const stopProject = element<HTMLButtonElement>("stop-project");
+const runTrial = element<HTMLButtonElement>("run-trial");
+const selectedSport = () => sportField.value as Sport;
+styleField.replaceChildren(...Object.entries(runningStyles).map(([key, title]) => new Option(title, key)));
+
+function sportDisplay(sport = selectedSport()) {
+  const running = sport === "running";
+  element("live-unit").textContent = sports[sport].unit;
+  element("tone-display").hidden = element("rope-instrument").hidden = running;
+  element("running-style-label").hidden = !running;
+  runTrial.hidden = !running;
+  element("jump-print").hidden = running;
+  element("sport-wear").textContent = running
+    ? "右腕佩戴，传感器方向与采集说明一致。认领后可先试跑确认步点。"
+    : "确认腕带佩戴方向。轻重挥校准适用于跳绳。";
+  start.textContent = "开始" + sports[sport].name;
+  if (!status?.id && !status?.trial) element("live-count").textContent = "";
+}
+sportField.onchange = () => {
+  localStorage.setItem(scopedKey("sport"), sportField.value);
+  styleField.selectedIndex = 0;
+  sportDisplay();
+};
 
 async function synchronize() {
   const samples: {delay: number; offset: number}[] = [];
@@ -95,7 +128,7 @@ async function synchronize() {
 }
 
 function send(action: string, more: object = {}) {
-  return request<Status>("/api/live/" + action, {client, ...more});
+  return request<Status>("/api/live/" + action, {client, sport: selectedSport(), ...more});
 }
 
 function notify(error: unknown) {
@@ -145,8 +178,7 @@ function acceptEvent(event: LiveEvent, backlog: boolean) {
   const beat = event.beat;
   if (!backlog && event.performance_id === status?.id) {
     element("live-tempo").parentElement!.dataset.idle = "false";
-    showJump(beat.beat, beat.drum_bpm, beat.brightness);
-    element("live-tempo").textContent = Math.round(beat.drum_bpm).toString();
+    if (status.sport !== "running") showJump(beat.beat, beat.drum_bpm, beat.brightness);
     element<HTMLMeterElement>("live-tone").value = beat.brightness;
     lights.forEach((light, index) => light.classList.toggle("active", index + 1 === beat.beat));
   }
@@ -164,17 +196,34 @@ function update(next: Status) {
     stopAudio(next.server_mono - (status.started_mono ?? next.server_mono));
   }
   status = next;
+  document.body.dataset.recording = String(Boolean(next.id));
+  sportField.disabled = styleField.disabled = Boolean(next.id || next.calibrating || next.trial);
+  if (next.sport) sportField.value = next.sport;
+  sportDisplay();
+  project.disabled = !next.controller || !next.id;
+  if (project.disabled) stopProject.hidden = true;
+  if (next.id && next.sport) {
+    element("live-count").textContent = sports[next.sport].count + " " + next.count
+      + (next.sport === "running" && next.arm_count ? " · 摆臂 " + next.arm_count + " 次"
+        + (next.swing_rate == null ? "" : " · " + Math.round(next.swing_rate) + " 次/分") : "");
+  }
   instrument.update(next);
   const online = Boolean(ws && ws.readyState === WebSocket.OPEN);
   element("live-connection").textContent = online ? "本机已连接" : "正在重连";
   element("live-state").textContent = states[next.state] ?? next.state;
   element("control-status").textContent = next.controller ? "本页可演奏和发声。"
-    : next.controller_busy ? "另一标签页持有控制，本页只读。" : "取得控制后可以试音、认领和录制。";
+    : next.controller_busy ? "设备使用中。" : "取得控制后可以试音、认领和录制。";
   control.disabled = !online || next.controller_busy;
   listen.disabled = !next.controller || !!next.id;
   claim.disabled = !next.controller || !!next.id || !next.sources.length;
   audition.disabled = !next.controller || !!next.id;
   start.disabled = !next.controller || !!next.id || !!next.calibrating || !next.sources.some(source => source.ip === next.owner);
+  runTrial.disabled = start.disabled;
+  runTrial.textContent = next.trial ? "结束试跑" : "开始试跑";
+  if (next.trial) {
+    element("live-count").textContent = "试跑 · " + next.trial.count + " 步"
+      + (next.trial.cadence == null ? "" : " · " + Math.round(next.trial.cadence) + " 步/分");
+  }
   pause.disabled = end.disabled = mark.disabled = !next.controller || !next.id;
   pause.textContent = next.paused ? "继续" : "暂停";
   const step = !next.controller ? 0 : !next.listen ? 1
@@ -200,7 +249,10 @@ function update(next: Status) {
     ? timeLabel(next.server_mono - (next.started_mono ?? next.server_mono)) + " · " + next.packets
       + " 个样本 · 接收抖动 " + next.jitter_ms + " ms"
     : next.owner ? "已认领 " + next.owner : "等待设备认领。";
-  if (!online || next.state !== "locked") {
+  if (online && next.state === "locked") {
+    element("live-tempo").parentElement!.dataset.idle = "false";
+    element("live-tempo").textContent = next.cadence == null ? "—" : Math.round(next.cadence).toString();
+  } else {
     element("live-tempo").parentElement!.dataset.idle = "true";
     showJump();
     element<HTMLMeterElement>("live-tone").value = 0;
@@ -232,7 +284,8 @@ async function connect() {
     update(packet.status);
     for (const item of packet.events) acceptEvent(item, packet.backlog);
   };
-  connection.onclose = () => {
+  connection.onclose = event => {
+    if (event.code === 1008) return sessionChanged();
     if (status) {
       stopAudio(status.server_mono - (status.started_mono ?? status.server_mono));
       update({...status, controller: false});
@@ -284,10 +337,12 @@ audition.onclick = handle(async () => {
   await useAudio();
   audio?.audition(.6);
 });
+runTrial.onclick = handle(async () => update(await send(status?.trial ? "trial-stop" : "trial-start")));
 start.onclick = handle(async () => {
   await useAudio();
   startKey ??= crypto.randomUUID();
-  update(await send("start", {id: startKey, ...instrument.selection()}));
+  update(await send("start", {id: startKey, ...(selectedSport() === "running"
+    ? {preset: styleField.value} : instrument.selection())}));
   startKey = undefined;
 });
 pause.onclick = handle(async () => {
@@ -310,6 +365,20 @@ end.onclick = handle(async () => {
   message.textContent = "现场演奏已保存。";
   await loadTakes();
 });
+project.onclick = handle(async () => {
+  const tab = window.open("about:blank", "_blank");
+  if (!tab) throw new Error("请允许本机工作区打开投屏窗口。");
+  tab.opener = null;
+  try {
+    const result = await request<{key: string}>("/api/live/project", {client});
+    tab.location.replace("/stage?key=" + encodeURIComponent(result.key));
+    stopProject.hidden = false;
+  } catch (error) {tab.close(); throw error;}
+});
+stopProject.onclick = handle(async () => {
+  await send("stop-project");
+  stopProject.hidden = true;
+});
 element<HTMLButtonElement>("stage-mode").onclick = handle(async () => {
   if (document.fullscreenElement) await document.exitFullscreen();
   else await document.querySelector(".live-stage")?.requestFullscreen();
@@ -324,7 +393,7 @@ async function loadTakes() {
     row.className = "take-row";
     const label = document.createElement("span");
     const instrument = typeof take.snapshot === "string" ? JSON.parse(take.snapshot) : take.snapshot;
-    label.textContent = (instrument.profile ?? "访客") + " · " + new Date(take.started).toLocaleString() + " · " + timeLabel(take.duration)
+    label.textContent = sportName(instrument.sport) + " · " + (instrument.profile ?? "访客") + " · " + new Date(take.started).toLocaleString() + " · " + timeLabel(take.duration)
       + (take.status === "recoverable" ? " · 可恢复草稿" : "");
     const play = document.createElement("button");
     play.textContent = "回听";
@@ -332,7 +401,7 @@ async function loadTakes() {
       if (status?.id) throw new Error("请先结束当前演奏。");
       const detail = await request<Take>("/api/takes/" + take.id);
       if (previewUrl) URL.revokeObjectURL(previewUrl);
-      previewUrl = URL.createObjectURL(await renderWav(playedBeats(detail), Math.max(.05, detail.duration), false));
+      previewUrl = URL.createObjectURL(await renderWav(playedBeats(detail), Math.max(.05, detail.duration), instrument.sport === "running"));
       preview.src = previewUrl;
       preview.hidden = false;
       await preview.play();
@@ -370,6 +439,17 @@ const instrument = new Instrument(async (action, values) => update(await send(ac
     await useAudio();
     audio?.audition(brightness, notes);
   }, notify);
+await ready;
+const initialSport = new URLSearchParams(location.search).get("sport") ?? localStorage.getItem(scopedKey("sport"));
+sportField.value = initialSport === "running" ? "running" : "jump-rope";
+sportDisplay();
+window.addEventListener("studio-session-ended", () => {
+  leaving = true;
+  ws?.close();
+  void audio?.context.close();
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  pending.clear();
+});
 void instrument.load().catch(notify);
 void connect().catch(notify);
 void loadTakes().catch(notify);

@@ -13,8 +13,9 @@
   <a class="skip-link" href="#main">跳到内容</a>
   <header class="mast"><div class="wrap top">
       <a class="brand" href="/" aria-label="BeatDance Studio"><b aria-hidden="true"><i></i><i></i><i></i><i></i></b>BeatDance <em>Studio</em></a>
-      <nav aria-label="工作区"><a href="/">素材编曲</a><a href="/live">现场演奏</a><a href="/works">作品库</a><a href="/settings" aria-current="page">设置</a></nav>
-      <button type="button" id="theme" aria-label="暗色主题" aria-pressed="false"><span class="theme-disc" aria-hidden="true"></span><span id="theme-label">亮色</span></button>
+      <nav aria-label="工作区"><a href="/">素材编曲</a><a href="/live">现场演奏</a><a href="/works">作品库</a><a href="/settings" aria-current="page">设置</a><a href="/rhythms">节律画像</a><a id="account-link" href="/account">登录</a></nav>
+      <div class="account-actions"><button type="button" id="logout" hidden>保存草稿并退出</button>
+      <button type="button" id="theme" aria-label="暗色主题" aria-pressed="false"><span class="theme-disc" aria-hidden="true"></span><span id="theme-label">亮色</span></button></div>
     </div></header>
   <main class="wrap" id="main">
     <section class="heading"><div><span class="folio-mark mark-settings" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><h1>设置与帮助<span class="brand-dot">.</span></h1><p>配置腕带和声音，管理此电脑上的作品与备份。</p></div></section>
@@ -28,7 +29,7 @@
           <li><strong>确认来源与声音。</strong> 挥腕检查角速度指示，再认领腕带。试音后选择访客或个人档案。</li>
           <li><strong>录制并导出。</strong> 点击开始演奏，结束后从现场记录打开作品。可以选段、混音和导出。</li>
         </ol>
-        <a href="/stage" target="_blank" rel="noopener">打开只读投屏</a>
+        <p>录制时可从现场演奏开启投屏。停止录制或退出后投屏会清屏。</p>
       </section>
       <section class="panel session-panel" aria-labelledby="access-title">
         <div class="audio-heading"><h2 id="access-title">显示与音频</h2><span class="speaker-print" aria-hidden="true"><b></b><i></i><i></i><i></i></span></div>
@@ -43,15 +44,15 @@
     </div>
     <div class="session-grid">
       <section class="panel session-panel" aria-labelledby="backup-title">
-        <h2 id="backup-title">备份与还原</h2>
+        <h2 id="backup-title">个人备份与导入</h2>
         <p>备份含本机档案、作品和草稿。想迁移附原始记录的版本时，勾选原始数据。</p>
-        <label class="check-row"><input type="checkbox" id="backup-raw">同时保存关联的原始六轴记录与已导出的作品包</label>
+        <label class="check-row"><input type="checkbox" id="backup-raw" checked>同时保存关联的原始六轴记录与已导出的作品包</label>
         <button id="backup" type="button">下载备份 ZIP</button>
-        <label>选择 BeatDance 备份 <input type="file" id="restore-file" accept=".zip,application/zip"></label>
+        <label>选择个人备份 <input type="file" id="restore-file" accept=".zip,application/zip"></label>
         <p class="hint">还原会在下次启动替换作品库索引，已有索引留作回退副本。优先在空白工作区还原。</p>
-        <div class="button-row"><button id="restore" type="button">校验并安排还原</button>
-          <button id="cancel-restore" type="button" hidden>取消待还原备份</button></div>
-        <p id="restore-status"></p>
+        <div class="button-row"><button id="restore" type="button">校验并合并</button>
+          </div>
+        <p id="restore-status">个人备份导入当前账户，原有作品继续保留。整库恢复从本机启动终端操作。</p>
       </section>
       <section class="panel session-panel" aria-labelledby="storage-title">
         <h2 id="storage-title">存储管理</h2>
@@ -65,10 +66,10 @@
     <section class="panel session-panel" aria-labelledby="help-title">
       <h2 id="help-title">按症状排查</h2>
       <details><summary>监听失败或一直没有数据</summary><p>关闭占用相同 UDP 端口的采集工作台。核对网卡、端口和腕带的目的地址。手工配置旧固件时，填电脑的 Wi-Fi IPv4。</p></details>
-      <details><summary>有跳速却听不到声音</summary><p>确认当前标签页取得控制。在这里测试输出，检查静音、系统输出和音量。蓝牙输出可能增加延迟，测量时请记录实际设备。</p></details>
+      <details><summary>有动作频率却听不到声音</summary><p>确认当前标签页取得控制。在这里测试输出，检查静音、系统输出和音量。蓝牙输出可能增加延迟，测量时请记录实际设备。</p></details>
       <details><summary>刷新或异常退出后找演奏</summary><p>回到现场演奏，重新取得控制可继续采集。超过恢复宽限期或进程退出后，在现场记录中选择“恢复为作品”。无音频回执的拍保留在日志，也可由原始动作重编。</p></details>
       <details><summary>跨机分享与离线限制</summary><p>WAV 和 MIDI 可直接分享。默认作品包保留音符和音色参数。投屏适用于本机第二块屏幕。包含档案或原始六轴数据的备份，请仅交给授权接收者。</p></details>
-      <p id="version">BeatDance Studio 1.0.0 · 腕带协议 v1 · 合成音源 beatdance-synth-v1</p>
+      <p id="version">BeatDance Studio 1.1.0 · 腕带协议 v1 · 合成音源 beatdance-synth-v1</p>
     </section>
   </main>
 </body>

@@ -165,10 +165,11 @@ class Profiles:
 
 
 class CalibrationRun:
-    def __init__(self, owner, profile_id, kind, now):
+    def __init__(self, owner, profile_id, kind, now, wear=None):
         self.owner = owner
         self.profile_id = profile_id
         self.kind = kind
+        self.wear = wear
         self.started = now
         self.clock = PacketClock()
         self.replay = RhythmReplay(guard=True)

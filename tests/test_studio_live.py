@@ -69,15 +69,21 @@ class LiveTests(unittest.TestCase):
         base = f"http://127.0.0.1:{server.server_port}"
         with urlopen(base + "/api/session", timeout=3) as response:
             token = json.load(response)["token"]
+        credentials = json.dumps({"login": "admin", "password": "local-testing",
+                                  "code": server.accounts.setup_code()}).encode()
+        headers = {"X-Studio-Token": token, "Content-Type": "application/json"}
+        with urlopen(Request(base + "/api/account/setup", credentials, headers), timeout=3) as response:
             cookie = response.headers["Set-Cookie"].split(";")[0]
+        with urlopen(Request(base + "/api/session", headers={"Cookie": cookie}), timeout=3) as response:
+            token = json.load(response)["token"]
         client, viewer, key = (uuid4().hex for _ in range(3))
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as spare:
             spare.bind(("127.0.0.1", 0))
             port = spare.getsockname()[1]
 
         def post(action, who=client, **data):
-            body = json.dumps({"client": who, **data}).encode()
-            headers = {"X-Studio-Token": token, "Content-Type": "application/json"}
+            body = json.dumps({"client": who, "sport": "jump-rope", **data}).encode()
+            headers = {"X-Studio-Token": token, "Content-Type": "application/json", "Cookie": cookie}
             with urlopen(Request(base + "/api/live/" + action, body, headers), timeout=3) as response:
                 return json.load(response)
 

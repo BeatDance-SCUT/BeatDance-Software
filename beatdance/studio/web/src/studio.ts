@@ -1,4 +1,5 @@
-import {request} from "./local.js";
+import {sports, sportName, type Sport} from "./sport.js";
+import {account, ready, request} from "./local.js";
 import {createLightField} from "./cover.js";
 import {drumOnset, MIN_PITCH_DURATION, pitchTiming, renderWav, type Beat, type Cue} from "./audio.js";
 import {compareTiming, readMarks, type Marks, type TimingReport} from "./timing.js";
@@ -10,7 +11,7 @@ interface Material {
   title: string;
   source: string;
   activity: string;
-  mode: "jump-rope" | "running";
+  mode: Sport | null;
   synthetic: boolean;
   cues: Array<{at_s: number; label: string}>;
 }
@@ -99,12 +100,7 @@ timeline.addEventListener("pointermove", event => {
 timeline.addEventListener("pointerleave", () => {scrubTip.hidden = true;});
 timeline.addEventListener("pointerup", event => {if (event.pointerType === "touch") scrubTip.hidden = true;});
 
-async function readJson<T>(url: string): Promise<T> {
-  const response = await fetch(url);
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || "本机服务请求失败。");
-  return data as T;
-}
+const readJson = request;
 
 function clockTime(time: number): string {
   const seconds = Math.floor(time);
@@ -375,7 +371,7 @@ async function loadComposition(keepPosition = false) {
     if (request !== compositionRequest) return;
     composition = result;
     const material = composition.material;
-    element("source").textContent = material.source;
+    element("source").textContent = sportName(material.mode) + " · " + material.source;
     element("material-title").textContent = material.title;
     element("activity").textContent = material.activity;
     element("tempo-label").textContent = material.mode === "running" ? "逐步节拍" : "节拍速度";
@@ -396,7 +392,8 @@ async function loadComposition(keepPosition = false) {
     }
     variants.hidden = Object.keys(composition.variants).length === 1;
     element("mix-title").textContent = variants.hidden ? "试听与导出" : "对照试听";
-    variants.disabled = log.disabled = saveWork.disabled = false;
+    variants.disabled = log.disabled = false;
+    saveWork.disabled = !account;
     timingPanel.hidden = !composition.algorithm.startsWith("rope-clock-");
     await loadMix(false);
   } catch (error) {
@@ -411,7 +408,7 @@ function save(url: string, suffix: string) {
   const key = composition.material.id.replaceAll("/", "-");
   const link = document.createElement("a");
   link.href = url;
-  link.download = "beatdance-" + key + "-" + composition.algorithm + suffix;
+  link.download = "beatdance-" + composition.material.mode + "-" + key + "-" + composition.algorithm + suffix;
   document.body.append(link);
   link.click();
   link.remove();
@@ -520,15 +517,17 @@ marksInput.addEventListener("change", async () => {
 
 async function initialize() {
   try {
+    await ready;
     const data = await readJson<Materials>("/api/materials");
     catalog = data;
     materialSelect.replaceChildren(...data.available.map(item => {
       const stamp = item.id.match(/^(\d{4}-\d{2}-\d{2})\/(\d{2})(\d{2})(\d{2})_/);
       const name = stamp ? stamp[1] + " " + stamp.slice(2).join(":") : item.id.split("/")[0];
       const label = item.id.startsWith("demo") ? item.source + " · " + item.title
-        : (item.mode === "running" ? "跑步" : item.activity) + " · " + name;
+        : sportName(item.mode) + " · " + name;
       const option = new Option(label, item.id);
       option.title = item.id === "demo" ? item.activity : item.id;
+      option.disabled = item.mode === null;
       return option;
     }));
     materialSelect.disabled = false;
@@ -595,7 +594,7 @@ new ResizeObserver(drawScore).observe(canvas);
 void initialize();
 
 saveWork.addEventListener("click", async () => {
-  if (!composition) return;
+  if (!composition || !account) return;
   const button = saveWork;
   button.disabled = true;
   try {
@@ -608,6 +607,26 @@ saveWork.addEventListener("click", async () => {
     status.textContent = error instanceof Error ? error.message : "保存作品失败。";
     button.disabled = false;
   }
+});
+
+void ready.then(async () => {
+  saveWork.title = account ? "" : "登录后可保存作品";
+  if (!account) return;
+  element("motion-home").hidden = false;
+  for (const sport of Object.keys(sports) as Sport[]) {
+    const recent = await request<{day: string; frequency: number | null}[]>("/api/rhythms?sport=" + sport
+      + "&from=1970-01-01&tz=" + -new Date().getTimezoneOffset() + "&limit=1");
+    const record = recent[0];
+    element("recent-" + sport).textContent = record ? "最近 " + record.day
+      + (record.frequency == null ? "" : " · " + Math.round(record.frequency) + " " + sports[sport].unit) : "还没有记录";
+  }
+}).catch(() => {});
+window.addEventListener("studio-session-ended", () => {
+  compositionRequest++;
+  mixRequest++;
+  composition = null;
+  audible = [];
+  if (audioUrl) URL.revokeObjectURL(audioUrl);
 });
 
 void request<{profiles: {id: string; name: string}[]}>("/api/profiles").then(data => {

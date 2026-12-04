@@ -1,23 +1,93 @@
+type Account = {id: string; login: string; name: string; preferences: string};
+export let account: Account | null = null;
 let token = "";
-let opening: Promise<void> | undefined;
+let ended = false;
+const browserSessions = new BroadcastChannel("beatdance-session");
+const revisions = new AbortController();
 
-export async function openSession() {
-  opening ??= fetch("/api/session").then(async response => {
-    if (!response.ok) throw new Error("无法连接本机服务。");
-    token = (await response.json()).token;
-  }).catch(error => {
-    opening = undefined;
-    throw error;
-  });
-  await opening;
+export function sessionChanged(destination = "/account") {
+  if (ended) return;
+  ended = true;
+  if (account) localStorage.removeItem(scopedKey("profile"));
+  revisions.abort();
+  window.dispatchEvent(new Event("studio-session-ended"));
+  for (const media of document.querySelectorAll<HTMLMediaElement>("audio,video")) {
+    media.pause();
+    media.removeAttribute("src");
+    media.load();
+  }
+  document.querySelector("main")?.replaceChildren();
+  location.replace(destination);
 }
+
+browserSessions.onmessage = () => sessionChanged();
+export function notifySessionChange() { browserSessions.postMessage("changed"); }
+
+export async function refreshSession() {
+  const response = await fetch("/api/session", {signal: revisions.signal});
+  if (!response.ok) throw new Error("无法连接本机服务。");
+  const session = await response.json();
+  token = session.token;
+  account = session.account;
+}
+const opening = refreshSession();
+export async function openSession() {
+  await opening;
+  if (ended) throw new Error("登录会话已结束。");
+}
+
+const privatePage = ["/live", "/works", "/rhythms", "/settings"].includes(location.pathname);
+export const ready = openSession().then(async () => {
+  if (!account && privatePage) {
+    sessionChanged("/account?next=" + encodeURIComponent(location.pathname + location.search));
+    // Initializers on the protected page wait for the replacement navigation.
+    await new Promise<void>(() => {});
+  }
+  if (account) {
+    const saved = JSON.parse(account.preferences) as {accessibility?: Preferences; theme?: string};
+    if (saved.accessibility && !localStorage.getItem(preferencesKey())) {
+      localStorage.setItem(preferencesKey(), JSON.stringify(saved.accessibility));
+    }
+    if (saved.theme && !localStorage.getItem(themeKey())) localStorage.setItem(themeKey(), saved.theme);
+  }
+  readTheme();
+  applyTheme();
+  applyPreferences();
+  const accountLink = document.getElementById("account-link");
+  if (accountLink) accountLink.textContent = account?.name ?? "登录";
+  const logout = document.getElementById("logout");
+  if (logout && account) {
+    logout.hidden = false;
+    logout.onclick = async () => {
+      if (document.body.dataset.recording === "true" && !confirm("保存现场草稿并退出？")) return;
+      try {
+        await request("/api/account/logout", {});
+        notifySessionChange();
+        sessionChanged();
+      } catch (error) { alert(String(error)); }
+    };
+  }
+});
+async function validateSession() {
+  await openSession();
+  const response = await fetch("/api/session", {signal: revisions.signal});
+  if (response.ok && (await response.json()).token !== token) sessionChanged();
+}
+window.addEventListener("pageshow", event => {
+  if (event.persisted) void validateSession().catch(() => sessionChanged());
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") void validateSession().catch(() => sessionChanged());
+});
 
 export async function request<T>(url: string, payload?: object): Promise<T> {
   await openSession();
   const headers = {"X-Studio-Token": token, "Content-Type": "application/json"};
-  const response = await fetch(url, payload === undefined ? {headers}
-    : {method: "POST", headers, body: JSON.stringify(payload)});
+  const signal = revisions.signal;
+  const response = await fetch(url, payload === undefined ? {headers, signal}
+    : {method: "POST", headers, signal, body: JSON.stringify(payload)});
   const data = await response.json();
+  if (response.status === 401 && (account || privatePage)) sessionChanged();
   if (!response.ok) throw new Error(data.error ?? "无法完成操作。");
   return data;
 }
@@ -41,8 +111,9 @@ export const timeLabel = (seconds: number) => {
 };
 export async function binary(url: string, upload?: Blob): Promise<Blob> {
   await openSession();
-  const response = await fetch(url, upload ? {method: "POST", headers: {"X-Studio-Token": token}, body: upload}
-    : {headers: {"X-Studio-Token": token}});
+  const options = {headers: {"X-Studio-Token": token}, signal: revisions.signal};
+  const response = await fetch(url, upload ? {...options, method: "POST", body: upload} : options);
+  if (response.status === 401 && (account || privatePage)) sessionChanged();
   if (!response.ok) {
     const info = await response.json();
     throw new Error(info.error ?? "文件传输失败。");
@@ -52,10 +123,11 @@ export async function binary(url: string, upload?: Blob): Promise<Blob> {
 
 export interface Preferences {reduce: boolean; hideLamps: boolean; mute: boolean; volume: number}
 const defaults: Preferences = {reduce: false, hideLamps: false, mute: false, volume: .85};
-const preferencesKey = "beatdance-studio-accessibility";
+const preferencesKey = () => scopedKey("accessibility");
+export const scopedKey = (key: string) => "beatdance-" + (account?.id ?? "public") + "-" + key;
 export function preferences(): Preferences {
   try {
-    const value = JSON.parse(localStorage.getItem(preferencesKey) ?? "{}") as Partial<Preferences>;
+    const value = JSON.parse(localStorage.getItem(preferencesKey()) ?? "{}") as Partial<Preferences>;
     return {...defaults, ...value};
   } catch {return {...defaults};}
 }
@@ -66,16 +138,17 @@ export function applyPreferences() {
   return settings;
 }
 export function savePreferences(value: Preferences) {
-  localStorage.setItem(preferencesKey, JSON.stringify(value));
+  localStorage.setItem(preferencesKey(), JSON.stringify(value));
   applyPreferences();
+  if (account) void request("/api/account/preferences", {accessibility: value}).catch(() => {});
 }
 applyPreferences();
-const themeKey = "beatdance-theme";
+const themeKey = () => scopedKey("theme");
 const systemTheme = matchMedia("(prefers-color-scheme: dark)");
 const themeButton = element<HTMLButtonElement>("theme");
 let preference: string | null = null;
 function readTheme() {
-  try { preference = localStorage.getItem(themeKey); } catch { /* Use the current tab selection. */ }
+  try { preference = localStorage.getItem(themeKey()); } catch { /* Use the current tab selection. */ }
 }
 function applyTheme() {
   const dark = preference === "dark" || (preference !== "light" && systemTheme.matches);
@@ -89,11 +162,12 @@ readTheme();
 applyTheme();
 themeButton.onclick = () => {
   preference = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-  try { localStorage.setItem(themeKey, preference); } catch { /* Apply locally. */ }
+  try { localStorage.setItem(themeKey(), preference); } catch { /* Apply locally. */ }
+  if (account) void request("/api/account/preferences", {theme: preference}).catch(() => {});
   applyTheme();
 };
 systemTheme.addEventListener("change", applyTheme);
 window.addEventListener("storage", event => {
-  if (event.key === themeKey || event.key === null) {readTheme(); applyTheme();}
-  if (event.key === preferencesKey || event.key === null) applyPreferences();
+  if (event.key === themeKey() || event.key === null) {readTheme(); applyTheme();}
+  if (event.key === preferencesKey() || event.key === null) applyPreferences();
 });

@@ -17,11 +17,14 @@ from ..imu_udp import (
     bind_udp_socket, parse_packet,
 )
 from ..packet_clock import PacketClock
+from ..running_rhythm import RunningRhythmCounter
 from .journal import encode
 from .profiles import (
-    CalibrationRun, Profiles, calibration_result, preset_beat, short_text,
+    PRESETS, CalibrationRun, Profiles, calibration_result, preset_beat, short_text,
 )
 from .rhythm import MAX_DURATION, TAIL, MotionSample, RhythmReplay
+from .running import RUNNING_CANDIDATES, RunningLiveReplay
+from .sport import SPORTS, sport_id
 
 LEASE_SECONDS = 4
 RECOVERY_SECONDS = 30
@@ -71,6 +74,9 @@ class Take:
         self.journal = journal
         self.id = take_id
         self.snapshot = snapshot
+        self.sport = snapshot.get("sport", "jump-rope")
+        self.count = self.arm_count = 0
+        self.cadence = self.swing_rate = None
         self.owner = owner
         self.started = now
         self.started_utc = datetime.now(timezone.utc).isoformat()
@@ -108,9 +114,11 @@ class Take:
         path = self.path / "session.json"
         temp = path.with_suffix(".tmp")
         temp.write_text(encode({
-            "schema_version": 1, "capture_id": self.id, "capture_mode": "jump-rope",
+            "schema_version": 1, "capture_id": self.id, "capture_mode": self.sport,
+            "detector": SPORTS[self.sport]["detector"],
             "started_at_utc": self.started_utc, "status": status, "raw_file": "imu_raw.csv",
-            "owner": self.owner, "labels": {"participant": self.snapshot["profile"], "activity": "跳绳"},
+            "owner": self.owner, "wear": self.snapshot.get("wear"),
+            "labels": {"participant": self.snapshot["profile"], "activity": SPORTS[self.sport]["name"]},
         }), encoding="utf-8")
         temp.replace(path)
 
@@ -131,11 +139,14 @@ class Take:
 
     def interrupt(self, now, state, reason):
         self.replay = None
+        self.cadence = self.swing_rate = None
         self.event("cutoff", now, cutoff_mono=now, reason=reason)
         self.event("state", now, state=state, reason=reason)
         self.flush(now)
 
     def make_replay(self):
+        if self.sport == "running":
+            return RunningLiveReplay(self.snapshot["preset"].removeprefix("running-"))
         return RhythmReplay(guard=True)
 
     def push(self, sample, now, sounding):
@@ -177,6 +188,7 @@ class Take:
                 self.preset_index = 0
             if state["state"] in {"lost", "seeking"} and self.state == "locked":
                 self.event("cutoff", now, cutoff_mono=now, reason=state["reason"])
+                self.cadence = self.swing_rate = None
             elif state["state"] == "waiting":
                 continue
             self.event("state", now, state=state["state"], reason=state["reason"])
@@ -185,14 +197,23 @@ class Take:
                 self.event("missed", now, target_mono=self.fit.to_host(missed["target_s"]), reason="device_clock")
         if len(replay.confirmations) > previous_confirmations:
             for confirmation in replay.confirmations[previous_confirmations:]:
+                event_type = confirmation.get("type", "jump")
+                self.count += event_type != "arm"
+                self.arm_count += event_type == "arm"
                 self.event("confirmation", now, confirmation=confirmation,
+                           motion=event_type,
+                           estimate_s=max(0, self.fit.to_host(confirmation["estimated_s"]) - self.started),
                            estimate_mono=self.fit.to_host(confirmation["estimated_s"]))
+        if self.sport == "running":
+            self.swing_rate = replay.swing_rate
         if len(beat_clock.beats) > previous_beat:
             for beat in beat_clock.beats[previous_beat:]:
                 self.publish_beat(beat, now)
 
     def publish_beat(self, beat, now):
-        beat = preset_beat(self.snapshot, beat, self.preset_index)
+        self.cadence = beat.get("step_spm", beat.get("jump_spm"))
+        if self.sport == "jump-rope":
+            beat = preset_beat(self.snapshot, beat, self.preset_index)
         self.preset_index += 1
         if beat is None:
             return
@@ -204,6 +225,11 @@ class Take:
             return
         # Preserve the note offsets on the take's timeline for exact replay.
         start = target - self.started
+        if music := beat.get("music"):
+            shift = start - beat["target_s"]
+            beat = {**beat, "music": {**music, "notes": [
+                {**note, "start_s": note["start_s"] + shift, "end_s": note["end_s"] + shift}
+                for note in music["notes"]]}}
         self.event("beat", now, target_mono=target,
                    beat={**beat, "span": self.segment, "bar": self.bar, "target_s": start})
 
@@ -221,6 +247,7 @@ class LiveStudio:
         self.profiles = Profiles(journal)
         self.calibration = None
         self.calibrated = {}
+        self.trial = self.trial_rate = None
         self.recovery_seconds = recovery_seconds
         self.lock = RLock()
         self.stop = Event()
@@ -229,6 +256,7 @@ class LiveStudio:
         self.sources = {}
         self.owner = None
         self.controller = None
+        self.lease_revision = 0
         self.expires = 0
         self.take = None
         self.last_id = None
@@ -269,6 +297,7 @@ class LiveStudio:
         self.owner = None
         self.calibration = None
         self.calibrated.clear()
+        self.trial = self.trial_rate = None
 
     def receive(self, sockets):
         while not self.stop.is_set():
@@ -309,6 +338,9 @@ class LiveStudio:
                 except (ValueError, ArithmeticError):
                     self.calibration = None
                     self.error = "校准采样异常，请重新尝试。"
+            if self.trial is not None and ip == self.owner:
+                update = self.trial.push(now, *(getattr(sample, key) for key in FLAT_AXES))
+                self.trial_rate = update.steps_per_min
             if self.take and ip == self.take.owner:
                 try:
                     self.take.push(sample, now, self.controller is not None)
@@ -329,7 +361,7 @@ class LiveStudio:
         try:
             take.csv.close()
             take.write_metadata("stopped")
-            self.journal.finish(take.id, "recoverable", max(0, take.last_flush - take.started))
+            take.journal.finish(take.id, "recoverable", max(0, take.last_flush - take.started))
         except (OSError, DatabaseError):
             pass
 
@@ -371,8 +403,10 @@ class LiveStudio:
     def release(self, client, now):
         if self.controller == client:
             self.controller = None
+            self.lease_revision += 1
             self.calibration = None
             self.calibrated.clear()
+            self.trial = self.trial_rate = None
             if self.take:
                 self.take.disconnect_at = now
                 self.take.interrupt(now, "paused", "controller_disconnected")
@@ -393,6 +427,8 @@ class LiveStudio:
             if action == "control":
                 if self.controller not in {None, client}:
                     raise ValueError("另一标签页正在控制演奏。")
+                if self.controller != client:
+                    self.lease_revision += 1
                 self.controller = client
                 self.expires = now + LEASE_SECONDS
                 if self.take and self.take.disconnect_at is not None:
@@ -415,6 +451,7 @@ class LiveStudio:
                        for row in rows):
                     raise ValueError("音频回执格式无效。")
                 key = identity(data.get("id"))
+                self.journal.take(key)
                 if self.take and self.take.id == key:
                     self.take.flush(now)
                 self.journal.acknowledge(key, rows)
@@ -431,36 +468,45 @@ class LiveStudio:
                 if ip not in self.sources:
                     raise ValueError("该设备暂不可用，请先挥动腕带。")
                 self.owner = ip
+                self.trial = self.trial_rate = None
             elif action == "handoff":
                 if self.take:
                     raise ValueError("请先结束本人的演奏。")
                 self.owner = None
                 self.calibration = None
                 self.calibrated.clear()
+                self.trial = self.trial_rate = None
+            elif action in {"trial-start", "trial-stop"}:
+                self.expire_sources(now)
+                if self.take or self.owner not in self.sources or self.calibration:
+                    raise ValueError("试跑前请完成当前操作并认领在线腕带。")
+                self.trial = RunningRhythmCounter() if action == "trial-start" else None
+                self.trial_rate = None
             elif action.startswith("calibrate-"):
                 if self.take:
                     raise ValueError("请先结束演奏，再校准档案。")
                 self.expire_sources(now)
                 profile_id = identity(data.get("profile_id"))
-                self.profiles.snapshot(profile_id)
+                profile = self.profiles.snapshot(profile_id)
+                wear = short_text(data.get("wear", profile["wear"]), "佩戴配置")
                 if action == "calibrate-start":
                     kind = data.get("kind")
                     if kind not in ("light", "strong") or self.owner not in self.sources:
                         raise ValueError("请先认领在线腕带并选择校准组。")
                     self.error = None
-                    self.calibration = CalibrationRun(self.owner, profile_id, kind, now)
+                    self.calibration = CalibrationRun(self.owner, profile_id, kind, now, wear)
                 elif action == "calibrate-stop":
                     run = self.calibration
                     if run is None or run.profile_id != profile_id:
                         raise ValueError("请先开始校准。")
                     result = run.result()
-                    self.calibrated[profile_id, run.kind] = result
+                    self.calibrated[profile_id, run.wear, run.kind] = result
                     self.calibration = None
                 elif action == "calibrate-cancel":
                     self.calibration = None
                 elif action == "calibrate-save":
-                    combined = calibration_result(self.calibrated.get((profile_id, "light")),
-                                                  self.calibrated.get((profile_id, "strong")))
+                    combined = calibration_result(self.calibrated.get((profile_id, wear, "light")),
+                                                  self.calibrated.get((profile_id, wear, "strong")))
                     self.profiles.change(profile_id, data, combined)
                     self.calibrated.clear()
                 else:
@@ -483,8 +529,21 @@ class LiveStudio:
                 if self.calibration is not None:
                     raise ValueError("请先采完校准组。")
                 profile = data.get("profile_id")
-                snapshot = self.profiles.snapshot(identity(profile) if profile else None, data.get("preset"))
+                sport = sport_id(data.get("sport", "jump-rope"))
+                choice = data.get("preset")
+                if sport == "jump-rope" and choice is not None and (not isinstance(choice, str) or choice not in PRESETS):
+                    raise ValueError("请选择跳绳编曲。")
+                snapshot = self.profiles.snapshot(identity(profile) if profile else None)
+                snapshot = {**snapshot, "sport": sport}
+                if sport == "running":
+                    algorithm = "running-dnb" if choice is None else choice
+                    if not isinstance(algorithm, str) or algorithm not in RUNNING_CANDIDATES:
+                        raise ValueError("请选择跑步编曲。")
+                    snapshot.update(preset=algorithm, wear="右腕 · 跑步预设", calibration=None)
+                elif choice:
+                    snapshot["preset"] = choice
                 self.take = Take(self.journal, self.recordings, key, snapshot, self.owner, now)
+                self.trial = self.trial_rate = None
                 self.error = None
             elif action == "end":
                 key = identity(data.get("id"))
@@ -526,10 +585,16 @@ class LiveStudio:
             "started_mono": take.started if take else None, "server_mono": now,
             "recovery_seconds": self.recovery_seconds,
             "instrument": take.snapshot if take else None,
+            "sport": take.sport if take else None, "count": take.count if take else 0,
+            "cadence": take.cadence if take else None,
+            "arm_count": take.arm_count if take else 0, "swing_rate": take.swing_rate if take else None,
+            "trial": ({"count": self.trial.step_count,
+                       "cadence": self.trial_rate if self.trial.last and now - self.trial.last < .25 else None}
+                      if self.trial is not None else None),
             "calibrating": ({"profile_id": self.calibration.profile_id, "kind": self.calibration.kind,
                              "cycles": len(self.calibration.cycles)} if self.calibration else None),
-            "calibrated": [{"profile_id": profile, "kind": kind, **result}
-                           for (profile, kind), result in self.calibrated.items()],
+            "calibrated": [{"profile_id": profile, "wear": wear, "kind": kind, **result}
+                           for (profile, wear, kind), result in self.calibrated.items()],
         }
 
     def poll(self, client, key, since):
