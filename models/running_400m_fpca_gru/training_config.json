@@ -1,0 +1,17 @@
+{
+  "archive": "data/running_400m/rhythm_archive",
+  "fit_before": "2027-01-05T00:00:00+00:00",
+  "test_from": "2027-01-07T00:00:00+00:00",
+  "horizon_s": 90,
+  "epochs": 40,
+  "seeds": [
+    7,
+    11,
+    23
+  ],
+  "cold_start_rounds": [
+    "400m-P01-01",
+    "400m-P01-02",
+    "400m-P02-01"
+  ]
+}

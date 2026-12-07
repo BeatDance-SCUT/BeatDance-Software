@@ -33,8 +33,11 @@ def write_baseline(directory, plan, baseline):
                {"schema_version": SCHEMA_VERSION, "plan": asdict(plan), "baseline": asdict(baseline)})
 
 
-def write_round(path, record):
-    write_json(path, {"schema_version": SCHEMA_VERSION, **asdict(record)})
+def write_round(path, record, *, omit_default_source=False):
+    payload = asdict(record)
+    if omit_default_source and not record.plan.synthetic:
+        payload["plan"].pop("synthetic")
+    write_json(path, {"schema_version": SCHEMA_VERSION, **payload})
 
 
 def _tuple_fields(values, *keys):

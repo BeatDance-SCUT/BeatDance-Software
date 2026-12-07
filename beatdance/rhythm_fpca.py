@@ -244,3 +244,19 @@ def fit_fpca(history, fit_before, frozen_at, *, conditioned=True):
         groups.append(replace(best, validation_mae=score if np.isfinite(score) else None,
                               validation_mean_mae=mean_error if np.isfinite(mean_error) else None))
     return FunctionalBaseline(tuple(groups), fit_before.isoformat(), frozen_at.isoformat(), conditioned)
+
+
+def fit_fpca_reference(history, cutoff, *, components=2):
+    """Fit an FPCA reference up to one forecast origin, with fixed hyperparameters."""
+    if type(components) is not int or not 1 <= components <= 3:
+        raise ValueError("FPCA requires between one and three components")
+    cutoff = utc_time(cutoff)
+    by_group = defaultdict(list)
+    for record in sorted(_before(history, cutoff), key=lambda r: r.plan.started_at):
+        by_group[_key(record.plan, True)].append(record)
+    groups = []
+    for key, records in by_group.items():
+        basis = _basis(key, records)
+        if basis is not None:
+            groups.append(replace(basis, components=basis.components[:components]))
+    return FunctionalBaseline(tuple(groups), cutoff.isoformat(), cutoff.isoformat(), use_ridge=False)

@@ -1,0 +1,7 @@
+initialization,seed,batch_seed,best_epoch,validation_mae
+xavier-orthogonal,23,410,22,1.531376200004746
+torch-default,11,410,9,1.5712019135584068
+torch-default,23,410,11,1.615884892352922
+torch-default,7,410,4,1.6392576034891566
+xavier-orthogonal,11,410,9,1.6468371707776668
+xavier-orthogonal,7,410,9,1.7060370658856407

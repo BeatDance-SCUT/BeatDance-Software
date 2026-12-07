@@ -1,0 +1,48 @@
+{
+  "horizon_s": 90,
+  "step_window_s": 5,
+  "max_forecast_s": 30,
+  "counts": {
+    "fit": 16,
+    "validation": 8,
+    "held_out": 8
+  },
+  "gru_fit_rounds": 15,
+  "cold_start_release_s": {
+    "400m-P01-01": 5.0,
+    "400m-P01-02": 5.0,
+    "400m-P02-01": 5.0
+  },
+  "fpca_components": 1,
+  "fpca_validation_mae": 2.6474560870629054,
+  "held_out_fpca_mae": 2.022931494602525,
+  "selected_gru": {
+    "initialization": "xavier-orthogonal",
+    "seed": 23,
+    "batch_seed": 410,
+    "best_epoch": 22,
+    "validation_mae": 1.531376200004746
+  },
+  "holdout_online": [
+    {
+      "model": "current-frequency",
+      "horizon_mae": 2.624550023216409,
+      "next_mae": 2.0218876842169524
+    },
+    {
+      "model": "fixed-baseline",
+      "horizon_mae": 2.019042793222557,
+      "next_mae": 2.0101952911463155
+    },
+    {
+      "model": "gru-full-v1",
+      "horizon_mae": 1.7148001942090847,
+      "next_mae": 1.6204874218044183
+    },
+    {
+      "model": "recent-3",
+      "horizon_mae": 1.7173904589844016,
+      "next_mae": 1.6629979895376903
+    }
+  ]
+}

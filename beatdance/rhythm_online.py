@@ -58,8 +58,9 @@ def _features(plan, baseline, prefix):
     return np.asarray(rows, dtype=np.float32)
 
 
-def _context(plan, baseline):
-    coefficients = [value if value is not None else float("nan") for value in baseline.coefficients[:6]]
+def _context(plan, baseline, use_coefficients=True):
+    values = baseline.coefficients[:6] if use_coefficients else ()
+    coefficients = [value if value is not None else float("nan") for value in values]
     coefficients += [float("nan")] * (6 - len(coefficients))
     return np.asarray([plan.plan_length if plan.plan_known else float("nan"),
                        float(plan.plan_known), *coefficients], dtype=np.float32)
@@ -94,6 +95,23 @@ def _network(torch, horizon, hidden_size):
     return Network()
 
 
+def _initialize_network(torch, network, method):
+    if method == "torch-default":
+        return
+    if method != "xavier-orthogonal":
+        raise ValueError(f"unknown GRU initialization: {method}")
+    for linear in (network.initialize, network.output):
+        torch.nn.init.xavier_uniform_(linear.weight)
+        torch.nn.init.zeros_(linear.bias)
+    with torch.no_grad():
+        for gate in network.gru.weight_ih_l0.chunk(3):
+            torch.nn.init.xavier_uniform_(gate)
+        for gate in network.gru.weight_hh_l0.chunk(3):
+            torch.nn.init.orthogonal_(gate)
+    torch.nn.init.zeros_(network.gru.bias_ih_l0)
+    torch.nn.init.zeros_(network.gru.bias_hh_l0)
+
+
 class GRUForecast:
     def __init__(self, artifact):
         import torch
@@ -113,21 +131,21 @@ class GRUForecast:
         return cls(json.loads(Path(path).read_text(encoding="utf-8")))
 
     def predict(self, plan, baseline, prefix, targets, now):
-        if (plan.sport != self.sport or plan.synthetic != self.artifact["synthetic"]
+        if (plan.sport != self.sport or plan.synthetic != self.artifact.get("synthetic", False)
                 or plan.feedback != self.artifact["feedback"]
                 or plan.plan_known != self.artifact["plan_known"]
                 or plan.plan_length not in self.artifact["plan_lengths"]
                 or utc_time(baseline.cutoff_at) < utc_time(self.artifact["frozen_at"])
-                or baseline.model_version != "nodes-v1"):
-            raise ValueError("GRU requires a compatible nodes baseline and held-out round")
+                or baseline.model_version not in self.artifact.get("baseline_versions", ("nodes-v1",))):
+            raise ValueError("GRU requires a compatible baseline and a round after the model freeze")
         rows = _features(plan, baseline, prefix)
         if self.prefix_limit is not None:
             rows = rows[-self.prefix_limit:]
         artifact = self.artifact
         torch = self.torch
         x = torch.tensor(_standardize(rows, artifact["input_mean"], artifact["input_scale"])[None])
-        context = torch.tensor(_standardize(_context(plan, baseline), artifact["context_mean"],
-                                             artifact["context_scale"])[None])
+        inputs = _context(plan, baseline, artifact.get("use_baseline_coefficients", True))
+        context = torch.tensor(_standardize(inputs, artifact["context_mean"], artifact["context_scale"])[None])
         with torch.no_grad():
             corrections = self.network(x, context, torch.tensor([len(rows)]))[0].tolist()
         start = prefix[-1].x
@@ -155,14 +173,18 @@ def rolling_node_baselines(records, frozen_at):
     return result
 
 
-def _examples(records, baselines, prefix_limit):
+def _examples(records, baselines, prefix_limit, use_coefficients=True, release_times=None):
     examples = []
+    release_times = {} if release_times is None else release_times
     for record in records:
         plan = record.plan
         baseline = baselines[plan.round_id]
-        context = _context(plan, baseline)
+        context = _context(plan, baseline, use_coefficients)
         group = []
+        earliest = release_times.get(plan.round_id, 0.0)
         for issue in issues(record, baseline):
+            if issue.published_s + EPS < earliest:
+                continue
             points = issue.prefix
             features = _features(plan, baseline, points)
             target = np.full(HORIZONS[plan.sport], np.nan, dtype=np.float32)
@@ -197,7 +219,9 @@ def _loss(network, batch):
 
 
 def fit_gru(records, baselines, fit_before, frozen_at, *, sport, synthetic, feedback,
-            plan_known=True, prefix_limit=None, hidden_size=16, epochs=40, patience=6, seed=7):
+            plan_known=True, prefix_limit=None, hidden_size=16, epochs=40, patience=6, seed=7,
+            initialization="torch-default", batch_seed=None, baseline_versions=("nodes-v1",),
+            use_baseline_coefficients=True, training_release_times=None):
     import torch
 
     fit_before, frozen_at = utc_time(fit_before), utc_time(frozen_at)
@@ -207,13 +231,14 @@ def fit_gru(records, baselines, fit_before, frozen_at, *, sport, synthetic, feed
                and r.plan.feedback == feedback and r.plan.plan_known == plan_known
                and r.label_version == LABEL_VERSION]
     train = _examples([r for r in records if utc_time(r.plan.started_at) < fit_before
-                       and utc_time(r.ended_at) <= fit_before], baselines, prefix_limit)
+                       and utc_time(r.ended_at) <= fit_before], baselines, prefix_limit,
+                      use_baseline_coefficients, training_release_times)
     if not train:
         raise ValueError(f"GRU {sport} has no training rounds with a causal baseline and valid future targets")
     trained_lengths = {record.plan.plan_length for record, _ in train}
     validation = _examples([r for r in records if fit_before <= utc_time(r.plan.started_at) < frozen_at
                             and utc_time(r.ended_at) <= frozen_at and r.plan.plan_length in trained_lengths],
-                           baselines, prefix_limit)
+                           baselines, prefix_limit, use_baseline_coefficients)
     if not validation:
         raise ValueError(f"GRU {sport} requires a later validation date with scoreable targets")
     inputs = np.concatenate([rows for _, group in train for rows, _, _ in group])
@@ -224,13 +249,15 @@ def fit_gru(records, baselines, fit_before, frozen_at, *, sport, synthetic, feed
     stats = input_mean, input_scale, context_mean, context_scale, target_scale
     torch.manual_seed(seed)
     network = _network(torch, HORIZONS[sport], hidden_size)
+    _initialize_network(torch, network, initialization)
+    batch_generator = None if batch_seed is None else torch.Generator().manual_seed(batch_seed)
     optimizer = torch.optim.Adam(network.parameters(), lr=0.01)
     training_batches = list(_tensor_batches(torch, train, *stats))
     validation_batches = list(_tensor_batches(torch, validation, *stats))
     best, best_epoch, weights = float("inf"), 0, None
     for epoch in range(1, epochs + 1):
         network.train()
-        for i in torch.randperm(len(training_batches)).tolist():
+        for i in torch.randperm(len(training_batches), generator=batch_generator).tolist():
             batch = training_batches[i]
             optimizer.zero_grad()
             (_loss(network, batch) * batch[-1]).backward()
@@ -250,6 +277,8 @@ def fit_gru(records, baselines, fit_before, frozen_at, *, sport, synthetic, feed
     return GRUForecast({
         "sport": sport, "prefix_limit": prefix_limit, "synthetic": synthetic, "feedback": feedback,
         "plan_known": plan_known, "plan_lengths": sorted(trained_lengths), "hidden_size": hidden_size,
+        "baseline_versions": list(baseline_versions), "use_baseline_coefficients": use_baseline_coefficients,
+        "initialization": initialization, "seed": seed, "batch_seed": batch_seed,
         "fit_before": fit_before.isoformat(), "frozen_at": frozen_at.isoformat(), "best_epoch": best_epoch,
         "validation_mae": best, "training_round_ids": [r.plan.round_id for r, _ in train],
         "validation_round_ids": [r.plan.round_id for r, _ in validation],

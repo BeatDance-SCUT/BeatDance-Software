@@ -1,0 +1,9 @@
+{
+  "distance_m": 400,
+  "round_count": 32,
+  "participants": 4,
+  "trials_per_participant": 8,
+  "baseline_rounds": 31,
+  "paired_baseline_rounds": 31,
+  "online_rounds": 31
+}

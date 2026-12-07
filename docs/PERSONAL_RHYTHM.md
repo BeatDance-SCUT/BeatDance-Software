@@ -36,4 +36,10 @@
 .\.venv\Scripts\python -m scripts.personal_rhythm replay $raw $out --participant P001 --sport running --plan-length 60 --unknown-plan --start-s 23.5 --end-s 54.29 --annotations $labels
 ~~~
 
-默认运行五节点基线加最近三点残差修正。均值水平线、中位水平线和逐点中位数用于留出对照。节点缺少后段支持时，沿用最后一个受支持节点的估计，并在结果中标明起点。FPCA 和 GRU 输出可通过 `FunctionalBaseline.load` 和 `GRUForecast.load` 读取，分别传给 `beatdance.rhythm_baseline.start_round` 的 `baseline_model` 或 `online_model`。GRU 使用五节点基线。两类研究模型都需要早于目标轮的冻结版本。现有开发录像可复核测量，跨日个人预测的精度仍需有预先登记计划的独立运动轮次验证。
+默认运行五节点基线加最近三点残差修正。均值水平线、中位水平线和逐点中位数用于留出对照。节点缺少后段支持时，沿用最后一个受支持节点的估计，并在结果中标明起点。FPCA 和 GRU 输出可通过 `FunctionalBaseline.load` 和 `GRUForecast.load` 读取，分别传给 `beatdance.rhythm_baseline.start_round` 的 `baseline_model` 或 `online_model`。GRU 文件记录适配的基线类型。两类研究模型都需要早于目标轮的冻结版本。现有开发录像可复核测量，跨日个人预测的精度仍需有预先登记计划的独立运动轮次验证。
+
+## 400 米开发集的 FPCA + GRU
+
+仓库包含 [400 米数据集](../data/running_400m/README.md)和[已选模型](../models/running_400m_fpca_gru/README.md)。训练入口为 `scripts.train_running_fpca_gru`。传入轮次归档与输出目录，并用 `--fit-before` 与 `--test-from` 指定 UTC 日期边界。默认分析起跑后 90 秒。FPCA 的基底来自拟合轮次，主成分数由验证轮选择。GRU 的训练残差使用各轮开跑前已结束的历史。通过 `--cold-start-rounds` 指定的早期轮次从第一个已确认的有效步频窗口开始训练。
+
+输出包括 `fpca.json`、`gru.json`、`history/` 和初始化对照表。回放可用 `load_rounds(model_dir / "history")` 加载历史，再将两份已加载模型传给 `start_round`。使用训练组的运动、反馈和预测时域，设置晚于模型冻结点的开始时间。对于 400 米开发组，使用跑步、`400m-development`、已知 90 秒分析时域。历史包只包含估计个人 FPCA 系数所需的轮次和步频标签。
