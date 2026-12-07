@@ -1,0 +1,1 @@
+{"schema_version":1,"capture_id":"36c157f636af4557b02c43b59275c7eb","capture_mode":"running","detector":"right-wrist-impact-v1","started_at_utc":"2026-12-04T12:19:15.840282+00:00","status":"stopped","raw_file":"imu_raw.csv","owner":"10.168.207.253","wear":"右腕 · 跑步预设","labels":{"participant":"访客","activity":"跑步"}}

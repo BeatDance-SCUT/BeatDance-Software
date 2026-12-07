@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "protocol_version": 1,
+  "capture_id": "075556_606138_85f82fd1",
+  "started_at_utc": "2026-12-07T07:55:56.606138+00:00",
+  "ended_at_utc": "2026-12-07T08:00:28.466140+00:00",
+  "status": "stopped",
+  "bind": "0.0.0.0",
+  "port": 5005,
+  "raw_file": "imu_raw.csv",
+  "columns": [
+    "host_s",
+    "seg",
+    "time",
+    "seq",
+    "t_us",
+    "t_ms",
+    "ax",
+    "ay",
+    "az",
+    "gx",
+    "gy",
+    "gz"
+  ],
+  "capture_mode": "jump-rope",
+  "units": {
+    "pc_time": "Unix seconds (PC wall clock)",
+    "t_ms": "device uint32 milliseconds",
+    "time": "seconds since first accepted sample in each segment",
+    "acceleration": "g (includes gravity)",
+    "angular_velocity": "deg/s",
+    "temp_c": "deg C"
+  },
+  "target_sample_rate_hz": 100,
+  "owner": "10.101.96.253",
+  "labels": {
+    "participant": "",
+    "activity": "jump-rope",
+    "notes": "佩戴：\n"
+  },
+  "sequence_policy": "First device+sender IP only; duplicates/reordering excluded. Backward counters after 2 s silence start a new segment.",
+  "data_validation": "Software capture only; motion/labels require experiment validation.",
+  "guidance_mode": "maintain",
+  "counts": {
+    "packets": 13534,
+    "invalid": 0,
+    "ignored_device": 0,
+    "out_of_order": 0,
+    "gaps": 19,
+    "restarts": 0
+  },
+  "error": null,
+  "derived_files": {
+    "analysis_magnitude.csv": {
+      "created_at_utc": "2026-12-07T08:00:30.710755+00:00",
+      "input": "imu_raw.csv (all accepted samples)",
+      "rows": 13782,
+      "signal": "Magnitude",
+      "acceleration_unit": "m/s^2",
+      "algorithm_id": "loss_longer",
+      "filter": "5 Hz causal low-pass",
+      "max_gap_seconds": 0.2
+    }
+  }
+}

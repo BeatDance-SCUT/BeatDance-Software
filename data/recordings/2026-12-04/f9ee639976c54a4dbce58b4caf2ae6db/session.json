@@ -1,0 +1,1 @@
+{"schema_version":1,"capture_id":"f9ee639976c54a4dbce58b4caf2ae6db","capture_mode":"jump-rope","detector":"loss-longer-v1","started_at_utc":"2026-12-04T12:53:09.675599+00:00","status":"stopped","raw_file":"imu_raw.csv","owner":"10.168.207.253","wear":"默认佩戴","labels":{"participant":"访客","activity":"跳绳"}}
