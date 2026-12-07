@@ -6,18 +6,18 @@ __pycache__/
 # 本地 AI 助手工作记录，不入库
 .workbuddy/
 .DS_Store
-Thumbs.db
-*.log
+#Thumbs.db
+#*.log
 .tmp/
-/beatdance/studio/web/node_modules/
-/beatdance/studio/web/dist/
+#/beatdance/studio/web/node_modules/
+#/beatdance/studio/web/dist/
 
 # New simulation/benchmark runs; the original baseline remains versioned.
-/results/simulations/
-/results/algorithm_runs/
+#/results/simulations/
+#/results/algorithm_runs/
 
 # Local workbench labels, dataset snapshots and experiment artifacts need backups.
-/data/annotations/
-/data/datasets/
-/results/experiments/
-/data/studio/
+#/data/annotations/
+#/data/datasets/
+#/results/experiments/
+#/data/studio/
