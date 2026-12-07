@@ -1,7 +1,7 @@
 """Host-time rope guidance. Motion supplies evidence, the score supplies the pulse."""
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import ceil
 
 from .guidance import PARAMETERS as FIT, center_spread
@@ -9,6 +9,9 @@ from .song import pitched_beat
 
 
 VERSION = "rope-guide-v2"
+PROGRESSIVE_VERSION = "rope-guide-v3"
+RUNNING_VERSION = "run-guide-v1"
+CONTINUOUS_VERSIONS = {VERSION, PROGRESSIVE_VERSION, RUNNING_VERSION}
 BEATS_PER_BAR = 4
 LEAD_S = .20
 MIN_LEAD_S = .035
@@ -32,6 +35,11 @@ PARAMETERS = ContinuousParameters()
 
 
 class ContinuousGuide:
+    version = VERSION
+    fit = FIT
+    sources = {"waveform", "startup_landing"}
+    lead_s = LEAD_S
+
     def __init__(self, *, parameters=PARAMETERS, adaptive=True):
         self.p = parameters
         self.adaptive = adaptive
@@ -48,7 +56,7 @@ class ContinuousGuide:
         self.phrases = deque()
         self.last_break = float("-inf")
         self.intervals = deque()
-        self.recent = deque(maxlen=FIT.window)
+        self.recent = deque(maxlen=self.fit.window)
         self.evidence = deque(maxlen=self.p.evidence_phrases)
         self.last_action = self.quiet_since = None
         self.motion_period = None
@@ -62,11 +70,12 @@ class ContinuousGuide:
 
     def snapshot(self):
         beat = self.visual
-        return {"version": VERSION, "initial": self.initial, "reason": self.activity,
+        return {"version": self.version, "initial": self.initial, "reason": self.activity,
                 "output_period_s": 60 / (beat["drum_bpm"] if beat else self.bpm) if self.bpm else None,
                 "target_bpm": self.goal, "motion_period_s": self.motion_period,
                 "next_s": self.target, "next_number": self.number, "epoch": self.epoch,
-                "evidence": len(self.recent), "visual": None if beat is None else {
+                "evidence": len(self.recent), "fit_intervals": self.fit.initial_actions - 1,
+                "visual": None if beat is None else {
                     "seq": f'{beat["epoch"]}/{beat["number"]}', "beat": beat["beat"],
                     "bpm": beat["drum_bpm"], "brightness": beat["brightness"]}}
 
@@ -93,16 +102,24 @@ class ContinuousGuide:
             self.direction = 0
             self.ramp_started = False
 
+    def period_limits(self):
+        if self.bpm is None:
+            return self.fit.min_period_s, self.fit.max_period_s
+        return max(self.fit.min_period_s, 60 / self.bpm * .67), min(self.fit.max_period_s, 60 / self.bpm * 1.5)
+
+    def entry_ready(self, spread):
+        return (len(self.recent) >= self.fit.initial_actions - 1
+                and spread <= self.motion_period * self.fit.initial_spread)
+
     def observe(self, event, now, *, eligible=True):
         stamp = event["estimated_s"]
-        fresh = (eligible and not self.paused and event["source"] in {"waveform", "startup_landing"}
-                 and -.001 <= now - stamp <= FIT.fresh_s)
+        fresh = (eligible and not self.paused and event["source"] in self.sources
+                 and -.001 <= now - stamp <= self.fit.fresh_s)
         interval = stamp - self.last_action if fresh and self.last_action is not None else None
         valid = False
         if fresh and (interval is None or interval > 0):
             self.last_action = stamp
-            low = FIT.min_period_s if self.bpm is None else max(FIT.min_period_s, 60 / self.bpm * .67)
-            high = FIT.max_period_s if self.bpm is None else min(FIT.max_period_s, 60 / self.bpm * 1.5)
+            low, high = self.period_limits()
             valid = interval is not None and low <= interval <= high
             if valid:
                 self.recent.append(interval)
@@ -114,10 +131,10 @@ class ContinuousGuide:
             if self.motion_period is not None:
                 self.cadence_spm = 60 / self.motion_period
             if self.initial is None:
-                if len(self.recent) == FIT.initial_actions - 1 and spread <= self.motion_period * FIT.initial_spread:
+                if self.entry_ready(spread):
                     self.bpm = round(60 / self.motion_period, 2)
                     period = 60 / self.bpm
-                    cycles = max(1, ceil((now + LEAD_S - stamp) / period))
+                    cycles = max(1, ceil((now + self.lead_s - stamp) / period))
                     self.target = self.grid_time = stamp + cycles * period
                     self.grid_number = self.number
                     self.initial = {"period_s": period, "bpm": self.bpm, "fitted_period_s": self.motion_period,
@@ -199,7 +216,7 @@ class ContinuousGuide:
         self.epoch += 1
         self.last_slot = None
         if self.target is not None:
-            self.grid_time = now + LEAD_S + .03
+            self.grid_time = now + self.lead_s + .03
             if self.held:
                 self.number = self.held["number"]
                 self.held = None
@@ -215,20 +232,28 @@ class ContinuousGuide:
             return
         if self.last_slot and self.last_slot["target_s"] <= now + 1e-9:
             self.visual = self.last_slot
-        while self.phrases and self.phrases[0][1] + FIT.fresh_s <= now:
+        while self.phrases and self.phrases[0][1] + self.fit.fresh_s <= now:
             self.finish_phrase(now, *self.phrases.popleft())
-        while self.target <= now + LEAD_S + 1e-9:
+        while self.target <= now + self.lead_s + 1e-9:
             yield self.commit(now, gyro, brightness)
+
+    def start_bar(self, now, bar):
+        pass
+
+    def ramp_step(self):
+        return self.p.bpm_per_bar / BEATS_PER_BAR
 
     def commit(self, now, gyro, brightness):
         target, number, bpm = self.target, self.number, self.bpm
         bar, index = divmod(number - 1, BEATS_PER_BAR)
         phrase, phrase_bar = divmod(bar, self.p.bars_per_phrase)
+        if index == 0:
+            self.start_bar(now, bar)
         if index == 0 and phrase_bar == 0:
             if self.phrase_start is not None:
                 self.phrases.append((self.phrase_start, target, self.phrase_bpm, self.phrase_number))
             self.phrase_start, self.phrase_bpm, self.phrase_number = target, bpm, number
-        step = self.p.bpm_per_bar / BEATS_PER_BAR
+        step = self.ramp_step()
         if self.goal is not None and not self.ramp_started and index == 0:
             last_number = number + ceil(abs(self.goal - bpm) / step - 1e-9)
             self.decision(now, "change_start", start_s=target, from_bpm=bpm, to_bpm=self.goal,
@@ -265,3 +290,97 @@ class ContinuousGuide:
         if missed and (not self.visual or target <= now):
             self.visual = beat
         return beat, missed
+
+
+class ProgressiveGuide(ContinuousGuide):
+    """Fit the first beat, then adapt the independent clock at bar boundaries."""
+
+    version = PROGRESSIVE_VERSION
+    fit = replace(FIT, initial_actions=7, window=7)
+    # Stay within one beat at the fastest allowed cadence so only one plan is pending.
+    lead_s = .28
+    settling_bpm_per_bar = 4.
+
+    def __init__(self, *, prior_median=None, **options):
+        super().__init__(**options)
+        self.prior_median = prior_median
+        self.stage = "listening"
+        self.settled_bars = 0
+        self.guiding_since = float("inf")
+        self.forecast_slow = False
+        self.support_pulse = False
+        self.phase(0., "listening", "start")
+
+    def phase(self, now, stage, trigger):
+        self.stage = stage
+        self.decision(now, stage, axis="phase", trigger=trigger, bpm=self.bpm)
+
+    def entry_ready(self, spread):
+        if not super().entry_ready(spread):
+            return False
+        level = 60 / self.motion_period
+        return (not self.prior_median or abs(level / self.prior_median - 1) <= .35
+                or len(self.recent) == self.fit.window)
+
+    def observe(self, event, now, *, eligible=True):
+        result = super().observe(event, now, eligible=eligible)
+        if self.initial is not None and self.stage == "listening":
+            self.phase(now, "settling", "cadence_fit")
+        if self.stage == "break_hold" and result["valid_interval"] and len(self.recent) >= 3:
+            self.guiding_since = now
+            self.phase(now, "guiding", "motion_returned")
+        return result
+
+    def break_motion(self, now, reason):
+        super().break_motion(now, reason)
+        self.forecast_slow = False
+        self.support_pulse = False
+        if reason == "motion_ended" and self.stage != "ended":
+            self.phase(now, "ended", reason)
+        elif self.stage in {"settling", "guiding"}:
+            self.phase(now, "break_hold", reason)
+
+    def start_bar(self, now, bar):
+        if self.stage != "settling":
+            support = self.stage == "guiding" and self.forecast_slow and self.goal is None
+            if support and not self.support_pulse:
+                self.decision(now, "hold_forecast", bpm=self.bpm, number=self.number)
+            self.support_pulse = support
+            return
+        has_motion = self.activity == "moving" and len(self.recent) >= 3
+        target = self.cadence_spm if has_motion else self.bpm
+        near = has_motion and abs(target / self.bpm - 1) <= self.p.exit_difference
+        self.settled_bars = self.settled_bars + 1 if near and bar else 0
+        minimum = self.p.bars_per_phrase
+        if bar >= 2 * minimum or bar >= minimum and self.settled_bars >= 2:
+            self.interrupt_ramp(now)
+            self.evidence.clear()
+            self.last_direction = self.cooldown = 0
+            self.guiding_since = now
+            self.phase(now, "guiding", "cadence_converged" if self.settled_bars >= 2 else "settling_limit")
+        elif bar and has_motion and self.adaptive:
+            self.goal = target if abs(target - self.bpm) >= .5 else None
+            self.direction = (1 if target > self.bpm else -1) if self.goal is not None else 0
+            self.ramp_started = False
+
+    def ramp_step(self):
+        cap = self.settling_bpm_per_bar if self.stage == "settling" else self.p.bpm_per_bar
+        return cap / BEATS_PER_BAR
+
+    def finish_phrase(self, now, start, end, reference, number):
+        if self.stage != "guiding" or start < self.guiding_since - 1e-9:
+            while self.intervals and self.intervals[0][1] <= start:
+                self.intervals.popleft()
+            return
+        super().finish_phrase(now, start, end, reference, number)
+
+    def arrange(self, beat, notes, music):
+        """Add percussion, then bass, harmony and melody across the first four bars."""
+        layer = min(3, beat["bar"] - 1)
+        voices = ((), ("bass",), ("bass", "harmony"), ("bass", "harmony", "melody"))[layer]
+        drums = notes if layer >= 2 else notes[:1] + [
+            note for note in notes[1:] if layer and note["track"] == "hat" and not note.get("offset_beats")]
+        if self.support_pulse:
+            drums = [{**drums[0], "velocity": min(1., drums[0]["velocity"] + .10)}, *drums[1:]]
+        return {**beat, "notes": drums, "music": {**music, "notes": [
+            note for note in music["notes"] if note["track"] in voices]}}

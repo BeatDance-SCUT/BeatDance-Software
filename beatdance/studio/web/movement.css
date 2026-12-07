@@ -103,6 +103,12 @@
 .prep-layout > .prep-device { animation-delay: 45ms; }
 .prep-options { grid-column: 1 / -1; }
 .prep-options:not([open]) { padding-block: 15px; }
+.rhythm-target { margin: .8rem 0; padding: 0; border: 0; min-width: 0; }
+.rhythm-target legend { padding: 0; margin-bottom: .35rem; }
+.rhythm-target .form-row { gap: .35rem; }
+.rhythm-target button { min-height: 2rem; padding: .25rem .65rem; border-radius: 100vmax; white-space: nowrap; }
+.rhythm-target button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.rhythm-cue { margin: .3rem 0 .55rem; font-size: .9rem; }
 .prep-status { min-height: 53px; display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 11px; background: var(--soft); }
 .signal-mark { display: flex; align-items: flex-end; justify-content: center; gap: 3px; min-width: 24px; height: 19px; color: var(--muted); }
 .signal-mark i { width: 4px; height: 38%; border-radius: 2px; background: currentColor; }

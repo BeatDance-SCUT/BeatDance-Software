@@ -23,6 +23,7 @@ from .journal import encode
 from .rhythm import MAX_DURATION, RhythmReplay, samples_from_frame
 from .profiles import short_text
 from .sport import SPORTS, legacy_sport, sport_id
+from .trend_baseline import eligible, trend_baseline
 
 METRIC_VERSION = 1
 PERIOD = {"jump-rope": (MIN_PERIOD, MAX_PERIOD), "running": (MIN_STEP_PERIOD, MAX_STEP_PERIOD)}
@@ -371,11 +372,39 @@ class Records:
                 result.append(row)
         return result
 
+    def trend_history(self, db, sport, cutoff):
+        rows = db.execute("""SELECT * FROM motion_records WHERE sport=? AND started<?
+            AND origin<>'synthetic' AND deleted=0 ORDER BY started DESC,id""", (sport, cutoff))
+        for row in rows:
+            yield row, self.summary(db, row)
+
+    def preexercise(self, sport, wear, cutoff, length, unit):
+        self.sync()
+        with self.journal.connect() as db:
+            history = self.trend_history(db, sport, cutoff)
+            usual = []
+            if length is None:
+                recent = []
+                for row, summary in history:
+                    if eligible(sport, summary):
+                        recent.append((row, summary))
+                    if len(recent) == 10:
+                        break
+                same = [(row, summary) for row, summary in recent if row["wear"] == wear]
+                usual = same if len(same) >= 3 else recent
+                length = median(item["effective"] for _, item in usual) if usual else None
+                history = self.trend_history(db, sport, cutoff)
+            trend = trend_baseline(sport, wear, cutoff, history, length=length, unit=unit)
+            if usual and trend["phases"]["cruise"] is None:
+                trend["free_level"] = median(item["frequency"] for _, item in usual)
+                trend["level_history_ids"] = [row["id"] for row, _ in usual]
+            return trend
+
     def baseline(self, key):
         with self.journal.connect() as db:
             row = self.row(db, key)
             if not row["sport"]:
-                return {"rows": [], "band": None, "broadened": False, "previous": None}
+                return {"rows": [], "band": None, "broadened": False, "previous": None, "trend": None}
             candidates = db.execute("""SELECT * FROM motion_records WHERE sport=? AND started<?
                 AND origin<>'synthetic' AND deleted=0 ORDER BY started DESC""", (row["sport"], row["started"]))
             same, broader = [], []
@@ -393,12 +422,15 @@ class Records:
                     same.append(value)
                 if len(same) == 10:
                     break
+            trend = None if row["origin"] == "synthetic" else trend_baseline(
+                row["sport"], row["wear"], row["started"],
+                self.trend_history(db, row["sport"], row["started"]), target=self.summary(db, row))
         chosen = same if len(same) >= 3 else broader
         band = None
         if len(chosen) >= 3:
             q1, mid, q3 = quantiles([item["frequency"] for item in chosen], n=4, method="inclusive")
             band = {"low": q1, "median": mid, "high": q3}
-        return {"rows": chosen, "band": band, "previous": previous,
+        return {"rows": chosen, "band": band, "previous": previous, "trend": trend,
                 "broadened": len(same) < 3 and len(chosen) > len(same)}
 
 

@@ -52,7 +52,7 @@ test("Studio movement workspace: private navigation, device flow, review, and mu
     outside.push(url);
     return route.abort();
   });
-  const errors = page => page.on("pageerror", error => pageErrors.push(error.message));
+  const errors = page => page.on("pageerror", error => pageErrors.push(`${page.url()}\n${error.stack ?? error.message}`));
   const page = await context.newPage();
   errors(page);
   const trackKicks = () => {
@@ -183,7 +183,7 @@ test("Studio movement workspace: private navigation, device flow, review, and mu
     await waitText(other, "#control-status", "设备使用中");
     assert.equal(await other.locator("#audition").isDisabled(), true);
     await page.bringToFront();
-    await page.locator("#start-take").press("Enter");
+    await page.locator("#start-take:visible:not(:disabled)").press("Enter");
     await page.locator(".activity-options summary").click();
     const [stage] = await Promise.all([page.waitForEvent("popup"), page.locator("#project").click()]);
     errors(stage);
@@ -286,7 +286,7 @@ test("Studio movement workspace: private navigation, device flow, review, and mu
     await secondPage.locator("#listen").click();
     await secondPage.locator("#claim").click();
     assert.equal(await secondPage.locator("#rope-mode").inputValue(), "personal-guide");
-    await secondPage.locator("#start-take").press("Enter");
+    await secondPage.locator("#start-take:visible:not(:disabled)").press("Enter");
     await waitText(secondPage, "#motion-status", "正在听你的起始节奏");
     await waitText(secondPage, "#motion-status", "音乐播放中");
     await secondPage.waitForFunction(() => window.liveKicks.length >= 2);
@@ -375,7 +375,9 @@ test("Studio movement workspace: private navigation, device flow, review, and mu
     const reviewId = new URL(secondPage.url()).searchParams.get("id");
     const guided = await (await secondAccount.request.get(base + "/api/takes/" + reviewId)).json();
     assert.equal(guided.snapshot.mode, "personal-guide");
-    assert.equal(guided.snapshot.guidance_version, "rope-guide-v2");
+    assert.equal(guided.snapshot.guidance_version, "rope-guide-v3");
+    assert.equal(guided.snapshot.rhythm_target, "free");
+    assert.ok(guided.events.some(event => event.kind === "guide_phase" && event.stage === "settling"));
     assert.ok(guided.receipts.some(item => item.kind === "scheduled"));
     assert.ok(guided.receipts.some(item => item.reason === "muted"));
     const reasons = guided.events.flatMap(item => item.kind === "guidance" ? [item.guidance.reason] : []);
@@ -444,7 +446,8 @@ test("Studio movement workspace: private navigation, device flow, review, and mu
     const records = await (await secondAccount.request.get(base + "/api/rhythms?sport=jump-rope")).json();
     assert.deepEqual(records.map(row => row.id), [reviewId]);
     const portrait = await (await secondAccount.request.get(base + "/api/rhythms/" + reviewId)).json();
-    assert.equal(portrait.guidance, "rope-guide-v2");
+    assert.equal(portrait.guidance, "rope-guide-v3");
+    assert.equal(detail.baseline.trend.status, "cold");
 
     await secondPage.locator("#review-edit").click();
     await waitText(secondPage, "#work-meta", "现场版");
@@ -486,11 +489,15 @@ test("Studio movement workspace: private navigation, device flow, review, and mu
       await secondPage.locator('[data-motion-sport="running"]').press("Enter");
       if (i === 1) {
         await waitText(secondPage, "#start-take", "启用声音并开始");
+        await secondPage.locator("#sound-options > summary").click();
+        await secondPage.locator("#rope-mode").selectOption("motion");
+        await secondPage.getByRole("button", {name: "400 米（约 100 秒）"}).click();
         await secondPage.locator("#start-take:visible:not(:disabled)").press("Enter");
       }
       await secondPage.locator("#active-motion").waitFor({state: "visible"});
       assert.ok(await secondPage.locator("#run-print").isVisible());
-      await waitText(secondPage, "#motion-status", "音乐跟随中");
+      await waitText(secondPage, "#motion-status", i ? "音乐跟随中" : "音乐播放中");
+      if (!i) await waitText(secondPage, "#live-rhythm-cue", "柔性磨合");
       await waitText(secondPage, "#live-unit", "步/分");
       await secondPage.waitForFunction(() => /^\d+$/.test(document.querySelector("#live-tempo").textContent));
       if (!i && output) await secondPage.screenshot({path: path.join(output, "running-live.png"), fullPage: true, animations: "disabled"});
@@ -499,7 +506,12 @@ test("Studio movement workspace: private navigation, device flow, review, and mu
       await secondPage.waitForURL(/\/review\?id=/);
       await waitText(secondPage, "#review-title", "跑步复盘");
       await waitText(secondPage, "#review-pairing", "摆臂");
-      runs.push(new URL(secondPage.url()).searchParams.get("id"));
+      const runId = new URL(secondPage.url()).searchParams.get("id");
+      const run = await (await secondAccount.request.get(base + "/api/takes/" + runId)).json();
+      assert.ok(run.receipts.some(receipt => receipt.kind === "scheduled"));
+      assert.equal(run.snapshot.guidance_version, i ? undefined : "run-guide-v1");
+      assert.equal(run.snapshot.rhythm_target, i ? "400m" : "free");
+      runs.push(runId);
     }
     await secondPage.locator("#review-compare").click();
     await waitText(secondPage, "#comparison-delta", "相对");
@@ -517,6 +529,115 @@ test("Studio movement workspace: private navigation, device flow, review, and mu
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(outside, []);
     console.log("Live software receipts:", scheduled.length, "scheduled", log.receipts.length, "total");
+  } finally {
+    source.stop();
+    await browser.close();
+  }
+});
+
+test("Studio progressive running and effective-progress review", {skip: !base, timeout: 90_000}, async () => {
+  const {chromium} = require(modulePath);
+  const channel = process.env.BEATDANCE_BROWSER ?? "msedge";
+  const browser = await chromium.launch({channel: channel === "chromium" ? undefined : channel, headless: true,
+    executablePath: process.env.BEATDANCE_BROWSER_EXE});
+  const context = await browser.newContext({viewport: {width: 1280, height: 840}});
+  const page = await context.newPage();
+  await page.addInitScript(() => {
+    const timestamp = AudioContext.prototype.getOutputTimestamp;
+    window.studioAudioTimes = [];
+    AudioContext.prototype.getOutputTimestamp = function () {
+      const stamp = timestamp.call(this);
+      window.studioAudioTimes.push({now: performance.now() / 1000, current: this.currentTime,
+        timestamp: stamp.performanceTime / 1000, context: stamp.contextTime,
+        baseLatency: this.baseLatency, outputLatency: this.outputLatency, state: this.state});
+      if (window.studioAudioTimes.length > 15) window.studioAudioTimes.shift();
+      return stamp;
+    };
+  });
+  const source = await udpMotion();
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const visibleText = (page, selector, text) => page.waitForFunction(
+    ([selector, text]) => document.querySelector(selector)?.textContent.includes(text), [selector, text], {timeout: 10_000});
+  try {
+    await page.goto(base + "/account");
+    await page.locator('[data-action="register"]').click();
+    await page.locator("#login").fill("progressive-" + process.pid);
+    await page.locator("#password").fill("browser-test-password");
+    await page.locator("#account-submit").click();
+    await page.locator("#after-account").click();
+    await page.waitForURL(base + "/");
+
+    const {token} = await (await context.request.get(base + "/api/session")).json();
+    let target, peer;
+    for (let index = 0; index < 4; index++) {
+      const rows = ["segment,time,ax,ay,az,gx,gy,gz"];
+      for (let seq = 0; seq < 2520; seq++) {
+        const time = seq / 60, period = .36 + index * .004, phase = time % period;
+        const moving = time < 16 || time >= 24;
+        const impact = moving && .06 < phase && phase < .13;
+        rows.push([0, time, 0, 0, impact ? 4.6 : 1, 0, 135 * Math.sin(Math.PI * time / period), 0].join(","));
+      }
+      const started = new Date(Date.now() - (4 - index) * 86_400_000).toISOString();
+      const response = await context.request.post(base + "/api/rhythms/import", {
+        headers: {"X-Studio-Token": token},
+        data: {sport: "running", started, csv: Buffer.from(rows.join("\n")).toString("base64")},
+      });
+      assert.ok(response.ok(), await response.text());
+      peer = target;
+      target = (await response.json()).id;
+    }
+    await page.goto(base + "/review?id=" + peer);
+    await visibleText(page, "#review-trend-note", "样本积累中（2/3）");
+    await page.goto(base + "/review?id=" + target + "&t=7");
+    await page.locator("#review-overlay").selectOption("personal");
+    await page.locator("#review-axis").selectOption("relative");
+    assert.equal(await page.locator("#review-seek").inputValue(), "7");
+    const chart = await page.locator("#review-chart").boundingBox();
+    await page.locator("#review-chart").click({position: {x: chart.width / 2, y: 30}});
+    const position = Number(await page.locator("#review-seek").inputValue());
+    assert.ok(position > 23 && position < 28, "effective halfway maps to real time after the stop: " + position);
+    await page.goto(base + "/rhythms?id=" + target + "&compare=" + peer);
+    await page.locator("#motion-align").selectOption("relative");
+    await page.locator("#portrait-overlay").selectOption("personal");
+    await visibleText(page, "#portrait-trend-note", "3 次相近时长记录");
+
+    source.running();
+    await page.goto(base + "/live?sport=running&device=1");
+    await page.locator("#bind").fill("127.0.0.1");
+    await page.locator("#port").fill(String(source.port));
+    await page.locator("#listen").click();
+    await page.locator("#claim").click();
+    await page.getByRole("button", {name: "400 米（约 100 秒）"}).click();
+    await page.locator("#start-take:visible:not(:disabled)").click();
+    await visibleText(page, "#live-rhythm-cue", "柔性磨合");
+    await page.locator(".activity-options summary").click();
+    const [stage] = await Promise.all([page.waitForEvent("popup"), page.locator("#project").click()]);
+    await visibleText(stage, "#stage-rhythm-cue", "稳定引导");
+    source.streaming(false);
+    await visibleText(stage, "#stage-rhythm-cue", "停顿保拍");
+    await delay(8100);
+    source.streaming(true);
+    await visibleText(stage, "#stage-rhythm-cue", "稳定引导");
+    const audioTimes = await page.evaluate(() => window.studioAudioTimes);
+    await page.locator("#end-take").click();
+    await page.waitForURL(/\/review\?id=/);
+    await visibleText(page, "#review-title", "跑步复盘");
+    const key = new URL(page.url()).searchParams.get("id");
+    const take = await (await context.request.get(base + "/api/takes/" + key)).json();
+    assert.equal(take.snapshot.guidance_version, "run-guide-v1");
+    assert.equal(take.snapshot.rhythm_target, "400m");
+    const detail = await (await context.request.get(base + "/api/records/" + key)).json();
+    const guide = detail.take.guide;
+    const gap = guide.spans.find(span => span.state === "signal_gap");
+    assert.ok(gap.end_s - gap.start_s >= 8);
+    const pulses = guide.beats.filter(beat => gap.start_s <= beat.time_s && beat.time_s < gap.end_s);
+    assert.ok(pulses.length >= 20 && pulses.every(beat => beat.status === "scheduled"),
+      JSON.stringify({audioTimes, beats: pulses.slice(-3), results: take.receipts.slice(-3)}));
+    assert.ok(pulses.every((beat, i) => i === 0 || beat.number === pulses[i - 1].number + 1));
+    assert.ok(guide.forecasts.length >= 1);
+    assert.deepEqual(errors, []);
+    console.log("Running UDP blackout:", pulses.length, "consecutive scheduled main beats");
   } finally {
     source.stop();
     await browser.close();

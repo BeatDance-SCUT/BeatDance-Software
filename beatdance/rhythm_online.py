@@ -114,40 +114,53 @@ def _initialize_network(torch, network, method):
 
 class GRUForecast:
     def __init__(self, artifact):
-        import torch
-
-        self.torch = torch
         self.artifact = artifact
         self.sport = artifact["sport"]
         self.prefix_limit = artifact["prefix_limit"]
         self.version = f"gru-{self.prefix_limit or 'full'}-v1"
-        self.network = _network(torch, HORIZONS[self.sport], artifact["hidden_size"])
-        self.network.load_state_dict({key: torch.tensor(value)
-                                      for key, value in artifact["weights"].items()})
-        self.network.eval()
+        self.weights = {key: np.asarray(value, dtype=np.float32)
+                        for key, value in artifact["weights"].items()}
 
     @classmethod
     def load(cls, path):
         return cls(json.loads(Path(path).read_text(encoding="utf-8")))
 
+    def supports(self, plan, baseline):
+        artifact = self.artifact
+        return (plan.sport == self.sport and plan.synthetic == artifact.get("synthetic", False)
+                and plan.feedback == artifact["feedback"] and plan.plan_known == artifact["plan_known"]
+                and plan.plan_length in artifact["plan_lengths"]
+                and utc_time(baseline.cutoff_at) >= utc_time(artifact["frozen_at"])
+                and baseline.model_version in artifact.get("baseline_versions", ("nodes-v1",)))
+
+    def _forward(self, rows, context):
+        w = self.weights
+        hidden = np.tanh(w["initialize.weight"] @ context + w["initialize.bias"])
+        projected = rows @ w["gru.weight_ih_l0"].T + w["gru.bias_ih_l0"]
+
+        def sigmoid(value):
+            return 1.0 / (1.0 + np.exp(-np.clip(value, -80, 80)))
+
+        for gates in projected:
+            reset_x, update_x, state_x = np.split(gates, 3)
+            reset_h, update_h, state_h = np.split(w["gru.weight_hh_l0"] @ hidden + w["gru.bias_hh_l0"], 3)
+            reset = sigmoid(reset_x + reset_h)
+            update = sigmoid(update_x + update_h)
+            candidate = np.tanh(state_x + reset * state_h)
+            hidden = (1 - update) * candidate + update * hidden
+        return w["output.weight"] @ hidden + w["output.bias"]
+
     def predict(self, plan, baseline, prefix, targets, now):
-        if (plan.sport != self.sport or plan.synthetic != self.artifact.get("synthetic", False)
-                or plan.feedback != self.artifact["feedback"]
-                or plan.plan_known != self.artifact["plan_known"]
-                or plan.plan_length not in self.artifact["plan_lengths"]
-                or utc_time(baseline.cutoff_at) < utc_time(self.artifact["frozen_at"])
-                or baseline.model_version not in self.artifact.get("baseline_versions", ("nodes-v1",))):
+        if not self.supports(plan, baseline):
             raise ValueError("GRU requires a compatible baseline and a round after the model freeze")
         rows = _features(plan, baseline, prefix)
         if self.prefix_limit is not None:
             rows = rows[-self.prefix_limit:]
         artifact = self.artifact
-        torch = self.torch
-        x = torch.tensor(_standardize(rows, artifact["input_mean"], artifact["input_scale"])[None])
+        x = _standardize(rows, artifact["input_mean"], artifact["input_scale"])
         inputs = _context(plan, baseline, artifact.get("use_baseline_coefficients", True))
-        context = torch.tensor(_standardize(inputs, artifact["context_mean"], artifact["context_scale"])[None])
-        with torch.no_grad():
-            corrections = self.network(x, context, torch.tensor([len(rows)]))[0].tolist()
+        context = _standardize(inputs, artifact["context_mean"], artifact["context_scale"])
+        corrections = self._forward(x, context).tolist()
         start = prefix[-1].x
         return tuple(max(0.0, baseline.values[x // plan.stride - 1]
                          + corrections[(x - start) // plan.stride - 1] * artifact["target_scale"])

@@ -103,12 +103,13 @@
         <h2>同项目对比</h2>
         <div class="form-row">
           <label>参照 <select id="motion-compare"></select></label>
-          <label>对齐 <select id="motion-align"><option value="time">首个有效动作（秒）</option><option value="relative">相对运动进度（%）</option></select></label>
+          <label>横轴 <select id="motion-align"><option value="time">按真实时间</option><option value="relative">按运动进度 0%–100%</option></select></label>
         </div>
       </div>
       <p id="comparison-delta"></p>
       <dl id="compare-readouts" class="compare-readouts"></dl>
       <div class="form-row">
+        <label id="portrait-overlay-label" hidden>趋势叠加 <select id="portrait-overlay"><option value="off">关闭</option><option value="personal">个人趋势基线</option><option value="cohort" hidden>400 米人群参考</option></select></label>
         <label>波动率按相近速度比较 <select id="compare-speed"><option value="auto">两次重叠的速度区间</option><option value="all">全部有效间隔</option><option value="segment">所选时间段</option></select></label>
       </div>
       <div class="rhythm-compare">
@@ -117,7 +118,7 @@
           <output class="chart-flag" id="comparison-flag" hidden></output>
         </div><div id="comparison-legend" class="form-row"></div>
           <div id="comparison-link"></div></div>
-        <aside id="baseline-note"></aside>
+        <aside><p id="portrait-trend-note"></p><p id="baseline-note" hidden></p></aside>
       </div>
       <details><summary>对比明细</summary><div id="comparison-table" class="rhythm-table"></div></details>
     </section>

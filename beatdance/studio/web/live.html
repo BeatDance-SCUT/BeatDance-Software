@@ -77,6 +77,7 @@
         </section>
         <section class="panel session-panel prep-device" aria-labelledby="devices-title">
           <h2 id="devices-title">准备就绪即可开始</h2>
+          <fieldset id="rhythm-target" class="rhythm-target"><legend>运动目标</legend><div class="form-row" id="target-choices"></div></fieldset>
           <ol class="device-path" aria-label="开始运动的步骤"><li>连接腕带</li><li>挥腕认领</li><li>启用声音</li></ol>
           <div class="prep-status"><span class="signal-mark" aria-hidden="true"><i></i><i></i><i></i></span><p id="control-status">正在检查本机连接。</p></div>
           <div id="device-choice" hidden>
@@ -105,7 +106,7 @@
           <summary>声音偏好与佩戴配置</summary>
           <div class="form-row">
             <label>运动项目 <select id="live-sport"><option value="jump-rope">跳绳</option><option value="running">跑步</option></select></label>
-            <label id="rope-mode-label">跳绳模式 <select id="rope-mode"><option value="personal-guide">个人节律引导</option><option value="motion">自由跟随</option></select></label>
+            <label id="rope-mode-label">节拍模式 <select id="rope-mode"><option value="personal-guide">个人节律引导</option><option value="motion">自由跟随</option></select></label>
             <label id="running-style-label" hidden>跑步声音 <select id="running-style"></select></label>
           </div>
       <div id="rope-instrument">
@@ -156,6 +157,7 @@
             <p class="sport-chip" id="live-sport-name">跳绳</p>
             <div class="motion-counter"><span id="live-count">0</span><span id="live-count-unit">次</span></div>
             <p class="motion-state" id="motion-status" role="status">正在听你的节奏</p>
+            <p class="rhythm-cue" id="live-rhythm-cue" hidden></p>
             <div class="motion-measures">
               <span><b id="live-elapsed">0:00</b> 时长</span>
               <span><b id="live-tempo">—</b> <span id="live-unit">跳/分</span></span>
@@ -176,7 +178,7 @@
         <details class="panel session-panel activity-options">
           <summary>声音、信号与投屏</summary>
           <div class="activity-readouts">
-            <p id="live-connection">正在连接本机</p><p id="live-state"></p><p id="take-detail"></p>
+            <p id="live-connection">正在连接本机</p><p id="live-state"></p><p id="take-detail"></p><p id="rhythm-detail" hidden></p>
             <div id="guide-meter" hidden><b id="guide-output">—</b> BPM · 音乐速度</div>
             <div id="tone-display"><label for="live-tone">音色亮度</label><meter id="live-tone" min="0" max="1" value="0"></meter></div>
           </div>

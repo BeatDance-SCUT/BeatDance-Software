@@ -13,6 +13,7 @@ from pathlib import Path
 from secrets import compare_digest, token_urlsafe
 from select import select
 from sqlite3 import Error as DatabaseError
+from statistics import median
 from time import monotonic
 from urllib.parse import parse_qs, urlencode, urlsplit
 from zipfile import BadZipFile
@@ -56,7 +57,7 @@ ASSETS = {
     "/motion.css": ("motion.css", "text/css; charset=utf-8"),
     "/movement.css": ("movement.css", "text/css; charset=utf-8"),
 }
-for module in ("studio", "cover", "audio", "timing", "session", "local", "instrument", "works", "analysis", "settings", "stage", "account", "rhythms", "sport", "review", "guidance", "records", "motion-data", "motion-state"):
+for module in ("studio", "cover", "audio", "timing", "session", "local", "instrument", "works", "analysis", "settings", "stage", "account", "rhythms", "sport", "review", "guidance", "records", "motion-data", "motion-state", "personal-rhythm"):
     ASSETS[f"/dist/{module}.js"] = (f"dist/{module}.js", "text/javascript; charset=utf-8")
 
 
@@ -142,6 +143,7 @@ class StudioServer(ThreadingHTTPServer):
                 self.live.last_clients.clear()
                 self.live.error = None
                 self.live.recent.clear()
+                self.live.records = self.live.participant_id = None
                 self.live_access = None
                 self.live_client = None
                 self.stage_access = None
@@ -386,6 +388,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     raise ValueError("设备使用中。")
             if action == "control" and server.live_access != access:
                 live.journal, live.recordings, live.profiles = self.space.journal, self.space.recordings, self.space.profiles
+                live.records, live.participant_id = self.space.records, access[0]
                 server.live_access = access
             if server.live_access != access:
                 raise LookupError
@@ -569,14 +572,20 @@ class StudioHandler(BaseHTTPRequestHandler):
                             if event["kind"] == "beat" and event["seq"] not in superseded
                             and event["beat"]["target_s"] not in confirmed]
                     gaps.extend(event.get("target_s", event["at_s"]) for event in take["events"] if event["kind"] == "missed")
+                    output_delays = [r["output_delay_s"] for r in take["receipts"] if r["kind"] == "scheduled"
+                                     and type(r.get("output_delay_s")) in (int, float) and 0 <= r["output_delay_s"] < 10]
                     detail["take"] = {"id": take["id"], "status": take["status"], "duration": take["duration"],
                                       "assessment": take["snapshot"].get("assessment"), "playback": beats,
                                       "song": detail["sport"] == "running" or bool(detail["guidance"]),
                                       "gaps": sorted(gaps),
-                                      "unknown": unknown, "guide": take_review(take)}
-                detail["previous"] = records.baseline(detail["id"])["previous"] if detail["sport"] else None
+                                      "unknown": unknown, "guide": take_review(take),
+                                      "output_delay_ms": round(1000 * median(output_delays)) if output_delays else None}
+                detail["baseline"] = records.baseline(detail["id"])
+                detail["previous"] = detail["baseline"]["previous"]
                 return self.send_json(detail)
-            return self.send_json(records.detail(key))
+            detail = records.detail(key)
+            detail["baseline"] = records.baseline(key)
+            return self.send_json(detail)
         if parts[1:] == ["baseline"]:
             return self.send_json(records.baseline(key))
         if parts[1:] == ["raw"]:
@@ -718,11 +727,13 @@ class StudioHandler(BaseHTTPRequestHandler):
                         projection_state = "locked" if guide and sounding else status["state"]
                         if guide and not sounding and projection_state == "locked":
                             projection_state = "seeking"
+                        rhythm = status["personal_rhythm"]
                         payload = {"version": 1, "state": projection_state, "visual": visual, "sport": status.get("sport"),
                                    "count": status.get("count", 0), "cadence": status.get("cadence"),
                                    "elapsed": max(0, now - status["started_mono"]) if status.get("started_mono") else 0,
                                    "reason": guide.get("reason") if guide else status.get("reason"),
                                    "music_active": sounding if guide else None,
+                                   "personal_rhythm": {key: rhythm[key] for key in ("stage", "trend_note")} if rhythm else None,
                                    "muted": status.get("muted", False)}
                     else:
                         payload = {"version": 1, "status": status, "events": events, "backlog": first}

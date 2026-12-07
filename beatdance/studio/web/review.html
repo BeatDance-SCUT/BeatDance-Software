@@ -34,11 +34,15 @@
       </section>
       <section class="panel session-panel evidence-spotlight" aria-labelledby="spotlight-title">
         <span class="excerpt-mark" aria-hidden="true"><i></i><i></i><b></b></span>
-        <div><h2 id="spotlight-title">本次节律片段</h2><p id="spotlight-detail"></p></div>
+        <div><h2 id="spotlight-title">本次节律片段</h2><p id="spotlight-detail"></p><p id="review-trend-note"></p></div>
         <div class="button-row"><button class="primary" id="review-focus" type="button">查看这一段</button><a class="movement-link" id="review-compare" href="/rhythms" hidden>与上次比较 ↗</a><a class="movement-link" id="review-music-jump" href="#review-music" hidden>听本次音乐 ↓</a></div>
       </section>
       <section class="panel session-panel review-score" id="score-panel" aria-labelledby="score-title">
         <div class="section-head"><h2 id="score-title" tabindex="-1">运动曲线</h2><output id="review-position"></output></div>
+        <div class="form-row">
+          <label id="review-axis-label">横轴 <select id="review-axis"><option value="time">按真实时间</option><option value="relative">按运动进度 0%–100%</option></select></label>
+          <label id="review-overlay-label" hidden>趋势叠加 <select id="review-overlay"><option value="off">关闭</option><option value="personal">个人趋势中位线</option><option value="cohort" hidden>400 米人群参考</option></select></label>
+        </div>
         <div class="review-legend"><span><i></i><span id="curve-caption">跳频</span></span><span id="guide-legend" hidden><i></i>音乐速度</span><span><i></i>片段标记</span><span id="gap-legend" hidden><i></i>回听缺口</span></div>
         <div class="review-chart" id="review-chart">
           <canvas id="review-plot" aria-hidden="true"></canvas><span id="review-window" aria-hidden="true"></span><span id="review-cursor" aria-hidden="true"></span>
@@ -48,6 +52,7 @@
         <p id="review-nearest"></p>
         <div class="cues" id="review-cues" aria-label="可定位片段"></div>
         <p id="review-pairing" class="hint"></p>
+        <details id="review-guide-log" hidden><summary>查看引导依据</summary><ol id="review-guide-events"></ol></details>
       </section>
       <section class="panel session-panel review-audio" id="review-music" aria-labelledby="music-title">
         <div class="section-head"><h2 id="music-title">听本次音乐</h2><span class="mini-disc" aria-hidden="true"></span></div>

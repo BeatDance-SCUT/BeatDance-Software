@@ -3,11 +3,12 @@ import {jumpPrint} from "./cover.js";
 import {LiveAudio, renderWav, type Beat} from "./audio.js";
 import {Instrument, type InstrumentStatus} from "./instrument.js";
 import {motionState} from "./motion-state.js";
+import {rhythmCue, type LiveRhythm} from "./personal-rhythm.js";
 import {type MotionRow} from "./motion-data.js";
 import {account, element, openSession, preferences, ready, request, scopedKey, sessionChanged, timeLabel} from "./local.js";
 
 interface Source {ip: string; gyro_dps: number}
-interface Pulse {seq: string; beat: number; bpm: number; brightness: number}
+interface Pulse {seq: string; beat: number; bpm: number; brightness: number; cadence?: number | null}
 interface Status extends InstrumentStatus {
   controller: boolean;
   controller_busy: boolean;
@@ -21,7 +22,8 @@ interface Status extends InstrumentStatus {
   reason?: string;
   paused: boolean;
   muted?: boolean;
-  guidance?: {reason: string; output_period_s?: number; initial?: object; evidence?: number; visual?: Pulse | null} | null;
+  guidance?: {reason: string; output_period_s?: number; initial?: object; evidence?: number; fit_intervals?: number; visual?: Pulse | null} | null;
+  personal_rhythm?: LiveRhythm | null;
   pending_beat?: LiveEvent | null;
   player_ready?: boolean;
   packets: number;
@@ -53,6 +55,7 @@ interface Receipt {
   audio_s?: number;
   browser_target_s?: number;
   server_to_browser_offset_s?: number;
+  output_delay_s?: number;
   cancelled?: boolean;
   reason?: string;
 }
@@ -126,10 +129,30 @@ const primer = element("motion-primer");
 const sportWear = element("sport-wear");
 const cueButton = element<HTMLButtonElement>("motion-cue");
 const selectedSport = () => sportField.value as Sport;
+const targetField = element<HTMLFieldSetElement>("rhythm-target");
+const targetChoices = element("target-choices");
+const targets = {running: [["400m", "400 米（约 100 秒）"], ["3min", "3 分钟"], ["5min", "5 分钟"]],
+  "jump-rope": [["100", "100 跳"], ["200", "200 跳"], ["300", "300 跳"]]};
+let target = "free";
 styleField.replaceChildren(...Object.entries(runningStyles).map(([key, title]) => new Option(title, key)));
 
 function sportDisplay(sport = selectedSport()) {
   const running = sport === "running";
+  if (targetField.dataset.sport !== sport) {
+    targetField.dataset.sport = sport;
+    target = "free";
+    targetChoices.replaceChildren(...[["free", "自由"], ...targets[sport]].map(([key, label]) => {
+      const option = document.createElement("button");
+      option.type = "button";
+      option.textContent = label;
+      option.setAttribute("aria-pressed", String(key === target));
+      option.onclick = () => {
+        target = key;
+        for (const sibling of targetChoices.children) sibling.setAttribute("aria-pressed", String(sibling === option));
+      };
+      return option;
+    }));
+  }
   if (primer.dataset.sport !== sport) {
     primer.dataset.sport = sport;
     element("primer-wear").textContent = running ? "戴在右腕" : "戴好腕带";
@@ -141,12 +164,12 @@ function sportDisplay(sport = selectedSport()) {
   element("live-count-unit").textContent = sports[sport].countUnit;
   element("tone-display").hidden = element("rope-instrument").hidden = running;
   element("running-style-label").hidden = !running;
-  element("rope-mode-label").hidden = running;
+  modeField.options[1].textContent = running ? "纯步点跟随" : "自由跟随";
   runTrial.hidden = !running || !status?.controller || !devicePaired(status);
   element("jump-print").hidden = running;
   runCanvas.hidden = !running;
   sportWear.textContent = running
-    ? "把腕带戴在右腕，保持自然摆臂。音乐会跟随你的步点。"
+    ? "把腕带戴在右腕，保持自然摆臂。" + (modeField.value === "motion" ? "音乐会跟随你的步点。" : "音乐会先跟上你的步频，再保持连续主拍。")
     : "戴好腕带，按舒服的速度自然起跳。听到主拍后，试着让下一次落地贴近鼓点。";
   start.textContent = needsAudio ? "启用声音并开始" : "开始" + sports[sport].name;
 }
@@ -268,7 +291,8 @@ function schedule(event: LiveEvent) {
   if (pulse && pulses.has(pulse)) return;
   if (status.guidance && event.target_mono <= status.server_mono) return;
   const browserTarget = offset === undefined ? undefined : event.target_mono - offset;
-  const timing = browserTarget === undefined ? undefined : audio?.timing(browserTarget);
+  // Passive beats are announced much closer to the target than the continuous grid.
+  const timing = browserTarget === undefined ? undefined : audio?.timing(browserTarget, status.guidance ? .210 : .012);
   activeAudioId = event.performance_id;
   const muted = preferences().mute || status.muted;
   const unavailable = status.guidance && (!status.player_ready || audio?.context.state !== "running");
@@ -284,7 +308,7 @@ function schedule(event: LiveEvent) {
     reason: muted ? "muted" : status.paused ? "paused" : unavailable ? "player_interrupted"
       : stopPending ? "interrupted" : !scheduled ? "late" : undefined,
     at_s: beat.target_s, clock: timing?.clock, audio_s: timing?.at,
-    browser_target_s: browserTarget, server_to_browser_offset_s: offset});
+    browser_target_s: browserTarget, server_to_browser_offset_s: offset, output_delay_s: timing?.outputDelay});
 }
 
 function devicePaired(current = status) {
@@ -372,9 +396,10 @@ function update(next: Status) {
   element("back-home").hidden = inMotion;
   stage.dataset.state = next.state;
   sportField.disabled = styleField.disabled = modeField.disabled = Boolean(inMotion || next.calibrating || next.trial);
+  targetField.disabled = sportField.disabled;
   if (next.sport) sportField.value = next.sport;
   else if (pendingTake && homeReady?.sport) sportField.value = homeReady.sport;
-  if (next.id && next.sport === "jump-rope") modeField.value = next.guidance ? "personal-guide" : "motion";
+  if (next.id) modeField.value = next.guidance ? "personal-guide" : "motion";
   sportDisplay();
   const sport = next.sport ?? selectedSport();
   const title = element("live-title");
@@ -450,6 +475,16 @@ function update(next: Status) {
       {remote: online, enabled: !pendingTake, waiting: Boolean(searching && next.packets > 10 && next.server_mono - searchSince > 10)});
     const announcement = element("motion-status");
     if (announcement.textContent !== label) announcement.textContent = label;
+    const cue = next.paused || !online ? "" : rhythmCue(next.personal_rhythm);
+    const cueLine = element("live-rhythm-cue");
+    cueLine.hidden = !cue;
+    if (cueLine.textContent !== cue) cueLine.textContent = cue;
+    const rhythmDetail = element("rhythm-detail");
+    const prior = next.personal_rhythm?.prior_median;
+    const shift = next.personal_rhythm?.today_offset;
+    rhythmDetail.hidden = prior == null;
+    rhythmDetail.textContent = prior == null ? "" : "个人巡航参考 " + prior.toFixed(1) + " " + sports[sport].unit
+      + (shift == null ? "" : " · 今日偏移 " + (shift > 0 ? "+" : "") + shift.toFixed(1) + " " + sports[sport].unit);
     stage.dataset.state = phase;
     stage.dataset.guide = reliable ? "active" : "listening";
     element("live-count").textContent = pendingTake ? "—" : String(next.count);
@@ -463,11 +498,13 @@ function update(next: Status) {
     element("guide-output").textContent = guide?.output_period_s ? String(Math.round(60 / guide.output_period_s)) : "—";
     const progress = element<HTMLProgressElement>("guide-progress");
     progress.hidden = !guide || Boolean(guide.initial) || next.paused;
+    progress.max = guide?.fit_intervals ?? 9;
     progress.value = guide?.evidence ?? 0;
     const pulse = reliable ? guide?.visual : undefined;
     if (guide && pulse && visualPulse !== pulse.seq) {
       visualPulse = pulse.seq;
-      showJump(pulse.beat, pulse.bpm, pulse.brightness);
+      if (sport === "running") showRun(pulse.beat, pulse.cadence ?? pulse.bpm);
+      else showJump(pulse.beat, pulse.bpm, pulse.brightness);
       element<HTMLMeterElement>("live-tone").value = pulse.brightness;
       lights.forEach((light, index) => light.classList.toggle("active", index + 1 === pulse.beat));
     } else if (!reliable) {
@@ -597,8 +634,8 @@ async function listenDefault() {
 async function startMotion() {
   await profileLoad;
   startKey ??= crypto.randomUUID();
-  const result = await send("start", {id: startKey, ...(selectedSport() === "running"
-    ? {preset: styleField.value} : {...instrument.selection(), mode: modeField.value})});
+  const result = await send("start", {id: startKey, mode: modeField.value, rhythm_target: target,
+    ...(selectedSport() === "running" ? {preset: styleField.value} : instrument.selection())});
   startKey = undefined;
   update(result);
   if (result.saved) location.assign("/review?id=" + result.saved);

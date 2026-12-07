@@ -1,5 +1,6 @@
 import {binary, download, element, ready, request, scopedKey} from "./local.js";
 import {sports, sportName, type Sport} from "./sport.js";
+import {drawOverlay, effectiveAxis, trendMessage, trendOverlay, type OverlayPoint, type RhythmTrend} from "./personal-rhythm.js";
 
 type Filter = Sport | "all" | "unclassified";
 type Metric = "frequency" | "variation";
@@ -16,10 +17,12 @@ interface Metrics extends Row {
 }
 interface Detail extends Row {
   metrics: Metrics | null; capture: string | null; detector: string;
+  baseline: Baseline;
   take_id: string | null; guidance: string | null;
   works: {id: string; title: string; revision: string; offset: number; duration: number}[];
 }
 interface Baseline {
+  trend: RhythmTrend | null;
   rows: {day: string; frequency: number; variation: number}[];
   band: {low: number; median: number; high: number} | null;
   broadened: boolean;
@@ -40,6 +43,7 @@ const trend = element<HTMLCanvasElement>("rhythm-trend");
 const comparison = element<HTMLCanvasElement>("comparison-chart");
 const compare = select("motion-compare");
 const alignment = select("motion-align");
+const overlay = select("portrait-overlay");
 const status = element("rhythm-status");
 let rows: Row[] = [];
 let detail: Detail | undefined, other: Detail | undefined, baseline: Baseline | undefined;
@@ -146,7 +150,7 @@ function summary(sport: Filter) {
 
 const plotPadding = {left: 47, right: 20, top: 31, bottom: 30};
 function chart(canvas: HTMLCanvasElement, series: Point[][], domain: [number, number],
-               xlabel: (x: number) => string, unit: string, band?: Baseline["band"]) {
+               xlabel: (x: number) => string, unit: string, band?: Baseline["band"], reference: OverlayPoint[] = []) {
   const {width, height} = canvas.getBoundingClientRect();
   if (!width || !height) return;
   const scale = devicePixelRatio || 1;
@@ -164,7 +168,7 @@ function chart(canvas: HTMLCanvasElement, series: Point[][], domain: [number, nu
   const {left, top} = plotPadding;
   const right = width - plotPadding.right, bottom = height - plotPadding.bottom;
   const x = (value: number) => left + (value - lo) / Math.max(.001, hi - lo) * (right - left);
-  const maximum = Math.max(1, band?.high ?? 0, ...series.flat().map(point => point.y ?? 0));
+  const maximum = curveMaximum(series, band, reference);
   const y = (value: number) => bottom - value / (maximum * 1.1) * (bottom - top);
   context.font = "11px Consolas, 'Microsoft YaHei UI', monospace";
   context.fillStyle = color("--muted");
@@ -207,6 +211,7 @@ function chart(canvas: HTMLCanvasElement, series: Point[][], domain: [number, nu
     context.lineWidth = 1;
     context.beginPath(); context.moveTo(selectedX, top); context.lineTo(selectedX, bottom); context.stroke();
   }
+  drawOverlay(context, reference, x, y, overlay.value === "cohort" ? color("--warm") : color("--tint-line"), color("--tint"));
   series.forEach((points, index) => {
     context.strokeStyle = context.fillStyle = colors[index % colors.length];
     context.lineWidth = 2.2;
@@ -236,6 +241,10 @@ function chart(canvas: HTMLCanvasElement, series: Point[][], domain: [number, nu
       context.restore();
     }
   });
+}
+function curveMaximum(series: Point[][], band: Baseline["band"] | undefined, reference: OverlayPoint[]) {
+  return Math.max(1, band?.high ?? 0, ...series.flat().map(point => point.y ?? 0),
+    ...reference.map(point => point.high ?? point.rate ?? 0));
 }
 const dayNumber = (day: string) => Date.parse(day) / 86_400_000;
 function trendChart() {
@@ -424,9 +433,12 @@ async function openRecord(id: string, against?: string, at?: number, until?: num
   const candidates = rows.filter(row => row.id !== id && row.sport === record.sport);
   element("compare-panel").hidden = false;
   element("compare-panel").dataset.entering = "true";
-  const result = await request<Baseline>("/api/rhythms/" + id + "/baseline");
-  if (serial !== selectionNumber) return;
+  const result = record.baseline;
   baseline = result;
+  overlay.options[2].hidden = !result.trend?.cohort;
+  overlay.options[1].disabled = !result.trend?.history_count;
+  element("portrait-overlay-label").hidden = !result.trend?.history_count && !result.trend?.cohort;
+  if (overlay.selectedOptions[0]?.hidden || overlay.selectedOptions[0]?.disabled) overlay.value = "off";
   const previous = result.previous;
   compare.replaceChildren(new Option("单次曲线", ""), new Option("近期个人基准", "baseline"),
     ...(previous ? [new Option("上一次 · " + previous.day, previous.id)] : []),
@@ -465,31 +477,43 @@ async function updateComparison() {
   history.replaceState(null, "", "/rhythms?" + state);
   compareChart();
 }
+function comparisonData(main: Metrics, match?: Metrics | null) {
+  const relative = alignment.value === "relative";
+  const width = Math.max(.001, main.duration, match?.duration ?? 0);
+  const span = relative ? 100 : width;
+  const points = (m: Metrics) => {
+    const axis = effectiveAxis(m.intervals);
+    return m.intervals.map(interval => ({
+      x: relative ? 100 * axis.progress(interval.end) : interval.end,
+      y: interval.rate, run: interval.run,
+    }));
+  };
+  const series = [points(main), ...(match ? [points(match)] : [])];
+  const band = compare.value === "baseline" ? baseline?.band : null;
+  const reference = overlay.value === "off" ? []
+    : trendOverlay(baseline?.trend, overlay.value === "cohort" ? "cohort" : "personal", relative);
+  return {relative, span, series, band, reference};
+}
+
 function compareChart() {
   if (!comparison.isConnected || !detail?.metrics || !detail.sport || element("compare-panel").hidden) return;
   const main = detail.metrics, match = other?.metrics;
-  const relative = alignment.value === "relative";
-  const bounds = (m: Metrics) => Math.max(.001, m.last - m.first);
-  const points = (m: Metrics) => m.intervals.map(interval => ({
-    x: (interval.end - m.first) * (relative ? 100 / bounds(m) : 1),
-    y: interval.rate, run: interval.run,
-  }));
-  const width = Math.max(bounds(main), match ? bounds(match) : 0);
-  const band = compare.value === "baseline" ? baseline?.band : null;
-  chart(comparison, [points(main), ...(match ? [points(match)] : [])], [0, relative ? 100 : width],
-    x => shown(x, relative ? 0 : 1) + (relative ? "%" : " 秒"), sports[detail.sport].unit, band);
+  const {relative, span, series, band, reference} = comparisonData(main, match);
+  chart(comparison, series, [0, span], x => shown(x, relative ? 0 : 1) + (relative ? "%" : " 秒"),
+    sports[detail.sport].unit, band, reference);
   const speed = select("compare-speed").value;
   const a = main.intervals, b = match?.intervals ?? [];
+  const mainAxis = effectiveAxis(a);
   const values = (side: Interval[], peer: Interval[], data: Metrics) => {
     const lo = Math.min(...peer.map(item => item.rate)) * .98;
     const hi = Math.max(...peer.map(item => item.rate)) * 1.02;
+    const axis = effectiveAxis(data.intervals);
+    const window = selected && relative && data !== main
+      ? selected.map(time => axis.at(mainAxis.progress(time)) ?? 0) : selected;
     return side.filter(interval => {
       if (speed === "all") return true;
       if (speed === "segment") {
-        if (!selected) return false;
-        const ratio = relative ? bounds(data) / bounds(main) : 1;
-        return interval.start >= data.first + (selected[0] - main.first) * ratio
-          && interval.end <= data.first + (selected[1] - main.first) * ratio;
+        return window != null && interval.start >= window[0] && interval.end <= window[1];
       }
       return interval.rate >= lo && interval.rate <= hi;
     }).map(item => item.dt);
@@ -498,6 +522,8 @@ function compareChart() {
   const n = match ? dispersion(values(b, a, match)) : null;
   const delta = (a: number | null, b: number | null) => a != null && b != null ? a - b : null;
   const base = element("baseline-note");
+  base.hidden = compare.value !== "baseline";
+  element("portrait-trend-note").textContent = trendMessage(baseline?.trend);
   base.textContent = baseline?.band
     ? "个人基准 " + shown(baseline.band.low) + "–" + shown(baseline.band.high) + " " + sports[detail.sport].unit
       + " · " + baseline.rows.length + " 条 · " + baseline.rows.map(row => row.day).join("、")
@@ -618,17 +644,16 @@ trend.onkeydown = event => {
 };
 function comparisonPoint(event: MouseEvent) {
   if (!detail?.metrics) return;
-  const position = timelinePoint(comparison, event), bounds = (m: Metrics) => m.last - m.first;
+  const position = timelinePoint(comparison, event);
   const box = comparison.getBoundingClientRect();
-  const maxLength = Math.max(bounds(detail.metrics), other?.metrics ? bounds(other.metrics) : 0);
-  const maximum = Math.max(1, ...(detail.metrics.intervals.map(item => item.rate)),
-    ...(other?.metrics?.intervals.map(item => item.rate) ?? []),
-    compare.value === "baseline" ? baseline?.band?.high ?? 0 : 0);
+  const {relative, span, series, band, reference} = comparisonData(detail.metrics, other?.metrics);
+  const maximum = curveMaximum(series, band, reference);
   const candidates = [detail, other].flatMap(record => {
     const data = record?.metrics;
     if (!record || !data) return [];
-    const at = data.first + position * (alignment.value === "relative" ? bounds(data) : maxLength);
-    const interval = data.intervals.find(item => item.start <= at && item.end >= at);
+    const at = relative ? effectiveAxis(data.intervals).at(position) : position * span;
+    if (at === undefined) return [];
+    const interval = data.intervals.find(item => item.start - 1e-8 <= at && item.end + 1e-8 >= at);
     if (!interval) return [];
     const floor = box.height - plotPadding.bottom;
     const plottedY = floor - interval.rate / (maximum * 1.1) * (floor - plotPadding.top);
@@ -653,7 +678,7 @@ comparison.onclick = event => {
   related(record, [interval.start, interval.end], "comparison-link");
 };
 compare.onchange = () => void updateComparison().catch(report);
-alignment.onchange = select("compare-speed").onchange = compareChart;
+alignment.onchange = overlay.onchange = select("compare-speed").onchange = compareChart;
 select("histogram-metric").onchange = () => {if (detail?.metrics) histogram(detail.metrics);};
 metric.onchange = () => {if (focusedRecord) previewRecord(focusedRecord); else trendChart();};
 new ResizeObserver(trendChart).observe(trend);

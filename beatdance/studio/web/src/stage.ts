@@ -1,5 +1,6 @@
 import {jumpPrint} from "./cover.js";
 import {motionState} from "./motion-state.js";
+import {rhythmCue} from "./personal-rhythm.js";
 import {sports, type Sport} from "./sport.js";
 import {element, ready, timeLabel} from "./local.js";
 
@@ -8,6 +9,7 @@ const runCanvas = element<HTMLCanvasElement>("run-print");
 const showRun = jumpPrint(runCanvas, true);
 const stage = runCanvas.closest<HTMLElement>(".live-stage")!;
 const state = element("stage-state");
+const cue = element("stage-rhythm-cue");
 const tempo = element("stage-tempo");
 const unit = element("stage-unit");
 const lamps = [...element("stage-lamps").children];
@@ -25,6 +27,9 @@ async function connect() {
       const sport = data.sport as Sport | undefined;
       const label = motionState(data, {remote: true, actionable: false});
       if (state.textContent !== label) state.textContent = label;
+      const hint = data.state === "paused" ? "" : rhythmCue(data.personal_rhythm);
+      cue.hidden = !hint;
+      if (cue.textContent !== hint) cue.textContent = hint;
       stage.dataset.state = data.state;
       if (sport) stage.dataset.sport = sport;
       const showCadence = data.music_active == null ? data.state === "locked" : data.state !== "paused";
@@ -55,6 +60,7 @@ function reconnect() {
   showRun();
   stage.dataset.state = "ended";
   state.textContent = "投屏已结束或尚未开启";
+  cue.hidden = true;
   tempo.textContent = "—";
   unit.textContent = "";
   element("stage-count").textContent = "—";

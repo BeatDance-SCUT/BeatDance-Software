@@ -16,8 +16,9 @@ class RunningLiveReplay:
 
     max_gap = MAX_GAP_SECONDS
 
-    def __init__(self, style):
+    def __init__(self, style, *, schedule=True):
         self.style = style
+        self.schedule = schedule
         self.counter = RunningRhythmCounter()
         self.clocks = {"motion": BeatClock()}
         self.previous = None
@@ -44,6 +45,8 @@ class RunningLiveReplay:
         for turn in update.arm_turns[len(update.arm_turns) - update.arm_cycles:]:
             self.confirmations.append({"type": "arm", "estimated_s": turn - self.offset, "available_s": now})
         self.swing_rate = update.swings_per_min
+        if not self.schedule:
+            return
         if update.steps and update.steps_per_min:
             self.last_step = update.steps[-1] - self.offset
             self.period = 60 / update.steps_per_min

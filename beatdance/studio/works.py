@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from ..imu_udp import utc_now
 from ..recordings import load_raw_csv
-from .continuous import VERSION as CONTINUOUS_VERSION
+from .continuous import CONTINUOUS_VERSIONS
 from .guidance import MODE
 from .journal import encode
 from .profiles import DEFAULT_SNAPSHOT, PRESETS, finite, preset_beat, short_text
@@ -163,7 +163,7 @@ def validate_content(body):
 def active_beats(take):
     scheduled = {receipt["seq"] for receipt in take["receipts"] if receipt["kind"] == "scheduled"}
     cutoffs = {receipt["seq"]: receipt for receipt in take["receipts"] if receipt["kind"] == "cutoff"}
-    continuous = take.get("snapshot", {}).get("guidance_version") == CONTINUOUS_VERSION
+    continuous = take.get("snapshot", {}).get("guidance_version") in CONTINUOUS_VERSIONS
     superseded = {event["supersedes"] for event in take["events"] if continuous and "supersedes" in event}
     end = next((event["at_s"] for event in reversed(take["events"])
                 if event["kind"] == "transport" and event["reason"] == "end"), float("inf")) if continuous else float("inf")
@@ -353,12 +353,13 @@ class Works:
             raise ValueError("演奏结束后才能保存作品。")
         beats, unknown = active_beats(take)
         snapshot = take["snapshot"]
+        profile = {key: value for key, value in snapshot.items() if key not in {"account_id", "prior_baseline"}}
         sport = snapshot.get("sport") or work_sport({"beats": beats})
         guide = snapshot.get("guidance_version")
         body = {"beats": beats, "cues": [], "duration": max(.05, take["duration"]), "song": sport == "running" or bool(guide),
                 "sport": sport, "algorithm": guide or ("live-running-v1" if sport == "running" else "live-loss-longer-v1"),
                 "source": "恢复草稿" if take["status"] == "recoverable" else "现场版",
-                "unknown": unknown, "preset": snapshot.get("preset"), "profile": snapshot,
+                "unknown": unknown, "preset": snapshot.get("preset"), "profile": profile,
                 "capture": take["capture"] or None, "markers": [
                     {"at_s": event["at_s"], "label": event.get("label") or event.get("reason")
                      or event.get("guidance", {}).get("reason", ""),

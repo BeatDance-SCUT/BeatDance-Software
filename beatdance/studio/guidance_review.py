@@ -5,7 +5,7 @@ from statistics import median
 
 from infra.evaluation import evaluate_events
 
-from .continuous import VERSION
+from .continuous import CONTINUOUS_VERSIONS, VERSION
 from .guidance import signed_phase
 from .works import active_beats
 
@@ -197,9 +197,17 @@ def continuous_review(take, receipts, playback):
             start = next((a["time_s"] for a in actions if a["eligible"] and
                           following["start_s"] <= a["confirmed_s"] < following["end_s"]), following["start_s"])
             episodes.append(rejoin(played, times, start, following["end_s"]))
-    return {"version": VERSION, "actions": actions, "beats": sorted(beats, key=lambda beat: beat["time_s"]),
+    version = take["snapshot"]["guidance_version"]
+    progress = {}
+    if version != VERSION:
+        progress = {
+            "phases": [event for event in events if event["kind"] == "guide_phase"],
+            "forecasts": [event for event in events if event["kind"] == "rhythm_forecast"],
+        }
+    return {"version": version, "actions": actions, "beats": sorted(beats, key=lambda beat: beat["time_s"]),
             "initial": next((marker for marker in markers if marker["reason"] == "entry"), None),
-            "markers": markers, "matches": matches, "recoveries": episodes, "playback": playback, "spans": spans}
+            "markers": markers, "matches": matches, "recoveries": episodes, "playback": playback, "spans": spans,
+            **progress}
 
 
 def take_review(take):
@@ -207,7 +215,7 @@ def take_review(take):
         return None
     receipts = {(row["seq"], row["kind"]): row for row in take["receipts"]}
     playback, _ = active_beats(take)
-    if take["snapshot"]["guidance_version"] == VERSION:
+    if take["snapshot"]["guidance_version"] in CONTINUOUS_VERSIONS:
         return continuous_review(take, receipts, playback)
     actions, beats, markers, matches = [], [], [], []
     for event in take["events"]:

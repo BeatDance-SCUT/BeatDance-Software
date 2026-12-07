@@ -2,6 +2,7 @@ import {renderWav, type Beat} from "./audio.js";
 import {binary, download, element, ready, request, timeLabel} from "./local.js";
 import {navigationBack, type MotionMetrics, type MotionRow} from "./motion-data.js";
 import {sportName, sports} from "./sport.js";
+import {drawOverlay, effectiveAxis, rhythmCue, trendMessage, trendOverlay, type LiveRhythm, type RhythmTrend} from "./personal-rhythm.js";
 
 type MusicVersion = {id: string; title: string; revision: string; duration: number; offset: number};
 type Pair = {time: number; offset_seconds: number | null};
@@ -16,6 +17,8 @@ interface Guide {
     beats_to_return?: number | null; verified: boolean}[];
   matches: Pair[];
   spans?: {axis: "motion" | "player"; state: string; start_s: number; end_s: number}[];
+  phases?: {at_s: number; stage: LiveRhythm["stage"]; trigger: string; bpm: number | null; today_offset: number | null}[];
+  forecasts?: {at_s: number; observed: number; forecast_next: {in_s: number; rate: number}[]; trend_note: string}[];
 }
 interface Detail extends MotionRow {
   origin: string;
@@ -23,8 +26,9 @@ interface Detail extends MotionRow {
   metrics: MotionMetrics | null;
   works: MusicVersion[];
   previous: {id: string; day: string} | null;
+  baseline: {trend: RhythmTrend | null};
   take?: {id: string; duration: number; status: string; assessment: Assessment | null; guide: Guide | null;
-    gaps: number[]; unknown: number; song: boolean; playback: Beat[]};
+    gaps: number[]; unknown: number; song: boolean; playback: Beat[]; output_delay_ms?: number | null};
 }
 interface Excerpt {start: number; end: number; title: string; text: string}
 
@@ -33,6 +37,8 @@ const back = navigationBack(query);
 const seek = element<HTMLInputElement>("review-seek");
 const canvas = element<HTMLCanvasElement>("review-plot");
 const chart = element("review-chart");
+const axisSelect = element<HTMLSelectElement>("review-axis");
+const overlaySelect = element<HTMLSelectElement>("review-overlay");
 const ctx = canvas.getContext("2d")!;
 const audio = element<HTMLAudioElement>("review-audio");
 const play = element<HTMLButtonElement>("review-play");
@@ -41,6 +47,9 @@ const message = element("review-message");
 const format = (time: number) => time.toFixed(2) + " 秒";
 let record: Detail;
 let duration = .05;
+let axis = effectiveAxis<MotionMetrics["intervals"][number]>([]);
+const progressMode = () => axisSelect.value === "relative";
+const fractionAt = (time: number) => progressMode() ? axis.progress(time) : time / duration;
 let start = 0, end = 0;
 let audioUrl: string | undefined;
 let wav: Promise<Blob> | undefined;
@@ -80,24 +89,28 @@ function draw() {
   ctx.scale(scale, scale);
   const theme = getComputedStyle(document.documentElement);
   const color = (name: string) => theme.getPropertyValue("--" + name).trim();
-  const x = (seconds: number) => seconds / duration * w;
+  const x = (seconds: number) => fractionAt(seconds) * w;
   const guide = record.take?.guide;
   const intervals = record.metrics?.intervals ?? [];
   const wide = record.sport === "running";
-  const rates = [...intervals.map(i => i.rate), ...(guide?.beats.flatMap(b => b.bpm ? [b.bpm] : []) ?? [])];
+  const reference = overlaySelect.value === "off" ? [] : trendOverlay(record.baseline.trend,
+    overlaySelect.value === "cohort" ? "cohort" : "personal", progressMode());
+  const rates = [...intervals.map(i => i.rate), ...(guide?.beats.flatMap(b => b.bpm ? [b.bpm] : []) ?? []),
+    ...reference.flatMap(point => point.rate == null ? [] : [point.rate])];
   const low = Math.min(wide ? 120 : 90, ...rates), high = Math.max(wide ? 190 : 150, ...rates);
   const y = (rate: number) => 14 + (high - rate) / (high - low) * (h - 55);
   for (const [a, b, state] of record.metrics?.timeline ?? []) {
     if (state === "active") continue;
     ctx.fillStyle = color(state === "gap" ? "warm" : "rest");
     ctx.globalAlpha = .42;
-    ctx.fillRect(x(a), 0, x(b - a), h);
+    ctx.fillRect(x(a), 0, x(b) - x(a), h);
   }
   ctx.globalAlpha = 1;
   for (const span of guide?.spans ?? []) {
     if (!spanLabels[span.state]) continue;
     ctx.fillStyle = color(span.axis === "player" ? "hat" : span.state === "motion_stopped" ? "rest" : "warm");
-    ctx.fillRect(x(span.start_s), span.axis === "player" ? h - 18 : h - 24, x(span.end_s - span.start_s), 4);
+    ctx.fillRect(x(span.start_s), span.axis === "player" ? h - 18 : h - 24,
+      Math.max(2, x(span.end_s) - x(span.start_s)), 4);
   }
   ctx.lineWidth = 1;
   ctx.strokeStyle = color("line");
@@ -125,6 +138,15 @@ function draw() {
   curve(intervals.map(i => ({time: i.end, rate: i.rate, span: String(i.run)})), "melody");
   curve(guide?.beats.flatMap(beat => beat.bpm ? [{time: beat.time_s, rate: beat.bpm,
     span: `${beat.take_segment}/${beat.section}`}] : []) ?? [], "kick");
+  drawOverlay(ctx, reference, progressMode() ? position => position * w / 100 : x, y,
+    color(overlaySelect.value === "cohort" ? "warm" : "tint-line"));
+  if (progressMode()) {
+    ctx.fillStyle = color("muted");
+    ctx.fillText("0%", 5, h - 27);
+    ctx.textAlign = "center"; ctx.fillText("50%", w / 2, h - 27);
+    ctx.textAlign = "right"; ctx.fillText("100%", w - 5, h - 27);
+    ctx.textAlign = "left";
+  }
   for (const mark of guide?.markers ?? []) {
     if (!(mark.reason in evidenceLabels) || mark.reason === "hold_variation") continue;
     ctx.fillStyle = color("hat");
@@ -184,7 +206,7 @@ function workLink(version: MusicVersion) {
 }
 
 function cursor(time: number) {
-  element("review-cursor").style.left = time / duration * 100 + "%";
+  element("review-cursor").style.left = fractionAt(time) * 100 + "%";
   element("review-position").textContent = format(time) + " / " + format(duration);
 }
 
@@ -194,8 +216,8 @@ function select(time: number, length = 7, save = true) {
   seek.setAttribute("aria-valuetext", format(start));
   cursor(start);
   const window = element("review-window");
-  window.style.left = start / duration * 100 + "%";
-  window.style.width = (end - start) / duration * 100 + "%";
+  window.style.left = fractionAt(start) * 100 + "%";
+  window.style.width = (fractionAt(end) - fractionAt(start)) * 100 + "%";
   const errors = (record.take?.guide?.matches ?? []).filter(pair => pair.time >= start && pair.time <= end && pair.offset_seconds != null);
   const average = errors.length ? Math.round(errors.reduce((sum, pair) => sum + pair.offset_seconds!, 0) / errors.length * 1000) : null;
   const guide = record.take?.guide;
@@ -239,6 +261,23 @@ async function initialize() {
   element("review-meta").textContent = [new Date(record.started).toLocaleString(), origin,
     record.take?.status === "recoverable" ? "待恢复草稿" : ""].filter(Boolean).join(" · ");
   const metrics = record.metrics;
+  axis = effectiveAxis(metrics?.intervals ?? []);
+  element("review-axis-label").hidden = !metrics?.intervals.length;
+  if (!metrics?.intervals.length) axisSelect.value = "time";
+  const trend = record.baseline.trend;
+  overlaySelect.options[1].disabled = !trend?.history_count;
+  overlaySelect.options[2].hidden = !trend?.cohort;
+  element("review-overlay-label").hidden = !trend?.history_count && !trend?.cohort;
+  if (overlaySelect.selectedOptions[0]?.disabled || overlaySelect.selectedOptions[0]?.hidden) overlaySelect.value = "off";
+  const phases = [["start", "前段"], ["cruise", "中段"], ["finish", "后段"]];
+  const differences = phases.flatMap(([key, name]) => {
+    const delta = trend?.phases[key + "_delta"];
+    if (delta == null || !sport) return [];
+    if (Math.abs(delta) < .5) return [name + "接近平时"];
+    return [name + (delta > 0 ? "快 " : "慢 ") + Math.abs(delta).toFixed(1) + " " + sport.unit];
+  });
+  element("review-trend-note").textContent = trend?.status === "ready" && differences.length
+    ? "与相近时长的个人基线相比，" + differences.join("，") + "。" : trendMessage(trend);
   element("review-summary").dataset.sport = record.sport ?? "unknown";
   element("review-count-label").textContent = sport?.count ?? "动作数";
   element("review-count").textContent = metrics ? String(metrics.count) : "—";
@@ -250,6 +289,30 @@ async function initialize() {
   element("review-rate-unit").textContent = sport?.unit ?? "";
   element("curve-caption").textContent = record.sport === "running" ? "步频" : "跳频";
   const guide = record.take?.guide;
+  const triggers: Record<string, string> = {start: "等待连续动作", cadence_fit: "已拟合首拍", cadence_converged: "速度趋稳",
+    settling_limit: "磨合满两个乐句", motion_stopped: "动作暂停", signal_gap: "腕带断流", device_restart: "腕带重启",
+    motion_paused: "主动暂停", motion_returned: "动作恢复", motion_ended: "运动结束"};
+  const guideLog = [
+    ...(guide?.phases ?? []).map(row => ({at: row.at_s,
+      text: [rhythmCue({stage: row.stage, prior_median: null, today_offset: null, trend_note: ""}),
+        triggers[row.trigger], row.bpm == null ? "" : row.bpm.toFixed(1) + " BPM"].filter(Boolean).join(" · ")})),
+    ...(guide?.forecasts ?? []).map(row => {
+      const next = row.forecast_next[0];
+      return {at: row.at_s, text: [
+        "实测 " + row.observed.toFixed(1) + " " + (sport?.unit ?? ""),
+        next ? "预计 " + next.in_s + " 秒后 " + next.rate.toFixed(1) + " " + (sport?.unit ?? "") : "",
+        row.trend_note].filter(Boolean).join(" · ")};
+    }),
+  ].sort((a, b) => a.at - b.at);
+  element("review-guide-log").hidden = !guideLog.length;
+  element("review-guide-events").replaceChildren(...guideLog.map(row => {
+    const item = document.createElement("li"), go = document.createElement("button");
+    go.type = "button";
+    go.textContent = format(row.at) + " · " + row.text;
+    go.onclick = () => {audio.pause(); select(row.at);};
+    item.append(go);
+    return item;
+  }));
   const blocked = !metrics?.intervals.length && !guide;
   const focus = evidence();
   element("spotlight-title").textContent = focus?.title ?? "运动记录已保存";
@@ -276,6 +339,7 @@ async function initialize() {
   if (record.capture) arrange.href = "/studio?" + new URLSearchParams({material: record.capture});
   element("music-evidence").textContent = music?.playback.length
     ? (music.gaps.length ? `${music.gaps.length} 个拍点缺少可回听的排程，曲线上标出了这些位置。` : "按现场浏览器的排程回执回听。")
+      + (music.output_delay_ms ? `浏览器估计现场设备还有约 ${music.output_delay_ms} 毫秒的输出延迟。` : "")
     : record.works.length ? "可打开下方的相关音乐版本。" : "本次没有可回听的现场排程。";
   if (record.sport === "running" && metrics) element("review-pairing").textContent =
     `${metrics.runs.length} 个连续跑段 · ${metrics.arm_count} 次完整摆臂`
@@ -321,8 +385,11 @@ async function initialize() {
 chart.onclick = event => {
   audio.pause();
   const box = chart.getBoundingClientRect();
-  select((event.clientX - box.left) / box.width * duration);
+  const fraction = (event.clientX - box.left) / box.width;
+  select(progressMode() ? axis.at(fraction) ?? 0 : fraction * duration);
 };
+axisSelect.onchange = () => {draw(); select(start, end - start, false); if (!audio.paused) cursor(audio.currentTime);};
+overlaySelect.onchange = draw;
 seek.oninput = () => {audio.pause(); select(seek.valueAsNumber);};
 audio.ontimeupdate = () => {
   cursor(audio.currentTime);

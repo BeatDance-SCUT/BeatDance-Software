@@ -279,13 +279,19 @@ export class LiveAudio {
     this.bus.gain.setTargetAtTime(this.volume, this.context.currentTime, .015);
   }
 
-  timing(windowTime: number) {
+  timing(windowTime: number, compensationLimit: number) {
     const {performanceTime = 0, contextTime = 0} = this.context.getOutputTimestamp?.() ?? {};
-    const timestamped = performanceTime > 0;
-    const offset = timestamped
-      ? contextTime - performanceTime / 1000
-      : this.context.currentTime - performance.now() / 1000 - this.context.baseLatency;
-    return {at: windowTime + offset, clock: timestamped ? "output-timestamp" : "estimated"};
+    const timestamped = performanceTime > 0 && Number.isFinite(performanceTime) && Number.isFinite(contextTime);
+    const now = performance.now() / 1000;
+    const current = this.context.currentTime;
+    const latency = timestamped ? Math.max(0, current - (contextTime + now - performanceTime / 1000))
+      : (this.context.baseLatency ?? 0) + (this.context.outputLatency ?? 0);
+    // A device buffer longer than the scheduling budget delays the whole audible grid.
+    // Keep the excess in the receipt so those beats can still be distinguished in review.
+    const compensation = Math.min(latency, compensationLimit);
+    const outputDelay = latency - compensation;
+    const clock = timestamped ? outputDelay > 0 ? "bounded-output-timestamp" : "output-timestamp" : "estimated";
+    return {at: windowTime + current - now - compensation, clock, outputDelay};
   }
 
   play(seq: number, beat: Beat, at: number) {
