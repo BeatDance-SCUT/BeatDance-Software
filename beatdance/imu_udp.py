@@ -22,6 +22,9 @@ from .packet_clock import PacketClock, REBOOT_THRESHOLD, UINT32
 from .paths import DEFAULT_RECORDINGS
 from .counting import new_counter
 from .jump_guidance import RhythmGuidance
+from .personal_rhythm import RoundPlan
+from .rhythm_baseline import start_round
+from .rhythm_capture import CaptureRhythm, ROUND_FILE, load_rounds, write_baseline, write_round
 from .running_rhythm import MAX_GAP_SECONDS, RunningRhythmCounter
 
 DISCOVERY_PORT = 5006
@@ -143,7 +146,8 @@ class UDPReceiver:
     """One device per capture; persist every accepted sample before displaying it."""
 
     def __init__(self, bind="0.0.0.0", port=5005, output_dir=DEFAULT_RECORDINGS, idle_timeout=60,
-                 *, capture_mode="jump-rope", guidance_mode=None):
+                 *, capture_mode="jump-rope", guidance_mode=None, rhythm_plan_length=None,
+                 rhythm_participant="", rhythm_placement="", rhythm_venue=""):
         if not 0 <= port <= 65535 or idle_timeout <= 0:
             raise ValueError("invalid receiver configuration")
         if capture_mode not in ("jump-rope", "running"):
@@ -167,6 +171,9 @@ class UDPReceiver:
         self._running_span = 0
         self._rhythm = None
         self._counting_error = None
+        self._rhythm_capture = None
+        self._rhythm_error = None
+        self._end_reason = "stopped_early"
         self._finished = False
         self._csv_file = None
         self._thread = None
@@ -175,7 +182,22 @@ class UDPReceiver:
         try:
             stamp = datetime.now(timezone.utc)
             self.capture_id = stamp.strftime("%H%M%S_%f") + "_" + uuid4().hex[:8]
-            self.directory = Path(output_dir).resolve() / stamp.strftime("%Y-%m-%d") / self.capture_id
+            root = Path(output_dir).resolve()
+            if rhythm_plan_length is not None:
+                history = load_rounds(root)
+                participant = rhythm_participant.strip()
+                earlier = [r for r in history if r.plan.participant_id == participant and not r.plan.synthetic
+                           and datetime.fromisoformat(r.ended_at) <= stamp]
+                today = sum(r.plan.started_at[:10] == stamp.date().isoformat() for r in earlier)
+                last_end = max((datetime.fromisoformat(r.ended_at) for r in earlier), default=None)
+                rest = (stamp - last_end).total_seconds() if last_end is not None else None
+                plan = RoundPlan(self.capture_id, participant, capture_mode, rhythm_plan_length,
+                                 stamp.isoformat(), feedback=guidance_mode or "off", placement=rhythm_placement,
+                                 venue=rhythm_venue, day_order=today + 1, rest_s=rest)
+                active = start_round(plan, history)
+                jump_gap = 0.0 if capture_mode == "running" else self._counter.landings.config.max_gap_s
+                self._rhythm_capture = CaptureRhythm(active, jump_gap_s=jump_gap)
+            self.directory = root / stamp.strftime("%Y-%m-%d") / self.capture_id
             self.directory.mkdir(parents=True)
             self.csv_path = self.directory / "imu_raw.csv"
             self._csv_file = self.csv_path.open("x", encoding="utf-8", newline="", buffering=1)
@@ -197,8 +219,13 @@ class UDPReceiver:
             }
             if self._guidance is not None:
                 self._metadata["guidance_mode"] = guidance_mode
+            if self._rhythm_capture is not None:
+                active = self._rhythm_capture.round
+                write_baseline(self.directory, active.plan, active.baseline)
+                self._metadata["rhythm_plan"] = {"plan_length": rhythm_plan_length,
+                    "unit": "seconds" if capture_mode == "running" else "jumps", "known": True}
             self._write_metadata()
-        except (OSError, ValueError):
+        except (OSError, ValueError, TypeError, KeyError):
             self._sock.close()
             if self._csv_file is not None:
                 self._csv_file.close()
@@ -262,12 +289,27 @@ class UDPReceiver:
                 self._guidance.stop()
             if self._counting_error is None and self._capture_mode == "jump-rope":
                 try:
-                    self._counter.finish()
+                    events = self._counter.finish()
                 except (ValueError, ArithmeticError) as exc:
                     self._counting_error = f"Loss Longer: {exc}"
+                else:
+                    if self._rhythm_capture is not None and self._rhythm_error is None:
+                        try:
+                            self._rhythm_capture.settle_jump(events, self._counter.waveform.span)
+                        except (ValueError, ArithmeticError) as exc:
+                            self._rhythm_error = str(exc)
             if self._csv_file is not None and not self._csv_file.closed:
                 self._csv_file.close()
             self._metadata.update(status="error" if self._error else "stopped", ended_at_utc=utc_now())
+            if self._rhythm_capture is not None and self._rhythm_error is None:
+                try:
+                    reason = ("capture_error" if self._error else
+                              "detector_error" if self._counting_error else self._end_reason)
+                    record = self._rhythm_capture.finish(self._metadata["ended_at_utc"], reason)
+                    write_round(self.directory / ROUND_FILE, record)
+                    self._metadata["rhythm_round_file"] = ROUND_FILE
+                except (OSError, ValueError, ArithmeticError) as exc:
+                    self._rhythm_error = str(exc)
             try:
                 self._write_metadata()
             except OSError as exc:
@@ -282,6 +324,7 @@ class UDPReceiver:
                 with self._lock:
                     expired = time.monotonic() - self._heartbeat > self._idle_timeout
                 if expired:
+                    self._end_reason = "capture_timeout"
                     break
                 readable, _, _ = select.select(sockets, [], [], 0.2)
                 for source in readable:
@@ -380,6 +423,14 @@ class UDPReceiver:
                 except (ValueError, ArithmeticError) as exc:
                     algorithm = "Running Rhythm" if self._capture_mode == "running" else "Loss Longer"
                     self._counting_error = f"{algorithm}: {exc}"
+                else:
+                    if self._rhythm_capture is not None and self._rhythm_error is None:
+                        try:
+                            span = None if self._capture_mode == "running" else self._counter.waveform.span
+                            self._rhythm_capture.packet(clock.segment, record["time"], pc_time, update,
+                                                        detector_span=span)
+                        except (ValueError, ArithmeticError) as exc:
+                            self._rhythm_error = str(exc)
 
     def snapshot(self, read_rows=True):
         """Read persisted rows and counters; renew the browser's lease."""
@@ -405,6 +456,12 @@ class UDPReceiver:
                 metrics = {"jump_count": self._counter.count}
             if self._guidance is not None:
                 metrics.update(self._guidance.snapshot())
+            if self._rhythm_capture is not None and read_rows:
+                threshold = (MAX_GAP_SECONDS if self._capture_mode == "running"
+                             else self._rhythm_capture.jump_gap_s)
+                fresh = running and age is not None and age <= threshold and self._rhythm_error is None
+                metrics["personal_rhythm"] = self._rhythm_capture.snapshot(fresh=fresh)
+                metrics["personal_rhythm_error"] = self._rhythm_error
             return rows, {
                 **self._counts, **metrics, "running": running, "age": age,
                 "capture_mode": self._capture_mode,

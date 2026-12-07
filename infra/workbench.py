@@ -2,6 +2,7 @@
 
 import json
 import os
+from dataclasses import asdict
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -17,6 +18,7 @@ from beatdance.recordings import (
     CANONICAL_ACCELERATION, CANONICAL_GYRO, RUNNING_EVENTS_FILE,
     capture_mode, rows_to_frame, running_events, save_analysis,
 )
+from beatdance.rhythm_capture import ROUND_FILE, read_round
 from beatdance.counting import ALGORITHM_ID
 from .demo import install_demo
 from .experiments import BusyError, ExperimentConfig, ExperimentJob, export_run
@@ -148,17 +150,23 @@ def capture_page(store):
         participant = st.text_input("匿名参与者", disabled=running)
         mode = st.selectbox("采集模式", ("jump-rope", "running"),
                             format_func={"jump-rope": "跳绳", "running": "跑步"}.get, disabled=running)
-        guidance = st.radio("鼓点模式", ("保持", "挑战"), horizontal=True, disabled=running)
+        guidance = st.radio("鼓点模式", ("保持", "挑战", "关闭"), horizontal=True, disabled=running)
         st.caption("开始采集后先自然跳或跑。前 10 次稳定落地用于估速。保持沿用估计速度，挑战加 10 BPM。")
+        plan_length = st.number_input("节律基线计划长度（跳绳填跳数，跑步填秒数）",
+                                      min_value=1, value=None, step=1, disabled=running,
+                                      placeholder="留空时仅采集")
         activity = st.text_input("动作标签（可选）", placeholder="默认使用采集模式", disabled=running)
         placement = st.text_input("佩戴位置与方向", disabled=running)
+        venue = st.text_input("场地（可选）", disabled=running)
         notes = st.text_area("实验条件与备注", disabled=running)
         st.caption("跑步摆频使用右腕 IMU 的 gy 轴，佩戴方向需与开发录制一致。")
         start = st.form_submit_button("开始采集", disabled=running)
     if start:
         new_receiver = UDPReceiver(
             bind, int(port), output_dir=store.recordings, capture_mode=mode,
-            guidance_mode={"保持": "maintain", "挑战": "challenge"}[guidance],
+            guidance_mode={"保持": "maintain", "挑战": "challenge", "关闭": None}[guidance],
+            rhythm_plan_length=int(plan_length) if plan_length is not None else None,
+            rhythm_participant=participant, rhythm_placement=placement, rhythm_venue=venue,
         )
         try:
             new_receiver.set_labels(participant, activity.strip() or mode, f"佩戴：{placement}\n{notes}")
@@ -198,6 +206,9 @@ def capture_page(store):
                     st.info(f'鼓点{message} · 自然 {state["natural_bpm"]:.1f} BPM → 目标 {state["target_bpm"]:.1f} BPM')
             if state["counting_error"]:
                 st.error(state["counting_error"])
+            rhythm = state.pop("personal_rhythm", None)
+            if rhythm is not None:
+                render_personal_rhythm(rhythm, state.pop("personal_rhythm_error"))
             st.json(state)
             if rows:
                 frame = rows_to_frame(rows)
@@ -211,6 +222,58 @@ def capture_page(store):
 
 def format_rate(rate):
     return "—" if rate is None else f"{rate:.1f}"
+
+
+def render_personal_rhythm(rhythm, error):
+    baseline = rhythm["baseline"]
+    unit = {"jumps/s": "跳/秒", "steps/min": "步/分"}[baseline["unit"]]
+    coordinate = "第几跳" if baseline["unit"] == "jumps/s" else "距开跑秒数"
+    st.subheader("个人运动节律")
+    if error:
+        st.error(f"节律计算或保存失败：{error}")
+    if baseline["source"] == "collect-first-round":
+        st.info("暂无相同运动和计划的历史。完成本轮采集后可用于后续基线。")
+    else:
+        source = {"personal": "个人历史", "personal-plus-cohort": "个人与人群历史",
+                  "cohort": "同计划人群历史"}[baseline["source"]]
+        st.caption(f"{source} · 个人 {baseline['personal_round_count']} 轮 · "
+                   f"人群 {baseline['cohort_round_count']} 轮")
+        if baseline["unsupported_from"] is not None:
+            st.caption(f"从 {baseline['unsupported_from']} 起缺少对应阶段观测，曲线沿用已有水平。")
+        rhythm_chart(baseline, latest=rhythm["latest"])
+    observed = rhythm["observed"]
+    if observed and observed["value"] is not None and rhythm["signal_valid"]:
+        st.caption(f"最近有效观测 {observed['value']:.2f} {unit} · {coordinate} {observed['x']}")
+    elif rhythm["position"] and not rhythm["finished"]:
+        st.caption("等待有效观测，短期预测暂停更新。")
+
+
+def rhythm_chart(baseline, *, latest=None, points=None):
+    unit = {"jumps/s": "跳/秒", "steps/min": "步/分"}[baseline["unit"]]
+    coordinate = "第几跳" if baseline["unit"] == "jumps/s" else "距开跑秒数"
+    lines = {}
+    if any(value is not None for value in baseline["values"]):
+        lines["固定基线"] = pd.Series(baseline["values"], index=baseline["coordinates"], dtype=float)
+    if points:
+        lines["事后实测"] = pd.Series([p.value for p in points], index=[p.x for p in points], dtype=float)
+    if latest:
+        lines["短期预测"] = pd.Series(latest["values"], index=latest["coordinates"], dtype=float)
+    if lines:
+        st.line_chart(pd.DataFrame(lines), x_label=coordinate, y_label=unit)
+
+
+def render_rhythm_archive(path):
+    record = read_round(path)
+    with st.expander("个人运动节律回放"):
+        predictions = record.predictions
+        latest = None
+        if predictions:
+            choice = st.select_slider("预测发布位置", options=range(len(predictions)),
+                                      format_func=lambda i: f"{predictions[i].published_s:.2f} s"
+                                      f" · 位置 {predictions[i].position}")
+            latest = asdict(predictions[choice])
+        rhythm_chart(asdict(record.baseline), latest=latest, points=record.points)
+        st.download_button("导出节律轮次 JSON", path.read_bytes(), ROUND_FILE, mime="application/json")
 
 
 def data_page(store):
@@ -241,6 +304,9 @@ def data_page(store):
             st.warning("合成数据，仅用于功能验收。")
         with st.expander("元信息与质量统计"):
             st.json(meta)
+        rhythm_file = store.capture_path(key) / ROUND_FILE
+        if rhythm_file.is_file():
+            render_rhythm_archive(rhythm_file)
         if capture_mode(meta) == "running":
             path = store.capture_path(key) / RUNNING_EVENTS_FILE
             summary = meta.get("derived_files", {}).get(RUNNING_EVENTS_FILE, {})

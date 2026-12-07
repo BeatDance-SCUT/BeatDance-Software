@@ -1,0 +1,232 @@
+{
+  "schema_version": 1,
+  "plan": {
+    "round_id": "400m-P02-05",
+    "participant_id": "P02",
+    "sport": "running",
+    "plan_length": 90,
+    "started_at": "2026-12-05T08:30:00+00:00",
+    "plan_known": true,
+    "feedback": "400m-development",
+    "placement": "",
+    "venue": "",
+    "day_order": null,
+    "rest_s": null
+  },
+  "baseline": {
+    "coordinates": [
+      5,
+      10,
+      15,
+      20,
+      25,
+      30,
+      35,
+      40,
+      45,
+      50,
+      55,
+      60,
+      65,
+      70,
+      75,
+      80,
+      85,
+      90
+    ],
+    "values": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "unit": "steps/min",
+    "source": "collect-first-round",
+    "model_version": "nodes-v1",
+    "cutoff_at": "2026-12-05T08:30:00+00:00",
+    "history_round_ids": [],
+    "personal_round_count": 0,
+    "cohort_round_count": 0,
+    "coefficients": [],
+    "node_support": [],
+    "recent_weight": 0.0,
+    "unsupported_from": null,
+    "tuning_round_ids": [],
+    "cohort_shrinkage": 0.5
+  },
+  "ended_at": "2026-12-05T08:32:02.856020+00:00",
+  "elapsed_s": 90,
+  "end_reason": "round_end",
+  "points": [
+    {
+      "x": 5,
+      "value": 159.65907334248138,
+      "coverage_s": 4.885409790189864,
+      "event_s": 4.885409790189864,
+      "span": 0,
+      "reason": "valid"
+    },
+    {
+      "x": 10,
+      "value": 153.33025420930196,
+      "coverage_s": 4.695746470342187,
+      "event_s": 9.943019853422513,
+      "span": 0,
+      "reason": "valid"
+    },
+    {
+      "x": 15,
+      "value": 152.7076875229836,
+      "coverage_s": 4.321982807189489,
+      "event_s": 14.686535645583772,
+      "span": 0,
+      "reason": "valid"
+    },
+    {
+      "x": 20,
+      "value": 152.76556522580708,
+      "coverage_s": 4.7131040227275545,
+      "event_s": 19.81823537659445,
+      "span": 0,
+      "reason": "valid"
+    },
+    {
+      "x": 25,
+      "value": 151.63239889562564,
+      "coverage_s": 4.7483255903351065,
+      "event_s": 24.96005056829503,
+      "span": 0,
+      "reason": "valid"
+    },
+    {
+      "x": 30,
+      "value": 151.88616293797628,
+      "coverage_s": 4.3453596248232,
+      "event_s": 29.69864393448537,
+      "span": 0,
+      "reason": "valid"
+    },
+    {
+      "x": 35,
+      "value": 152.75054510235216,
+      "coverage_s": 4.713567467255558,
+      "event_s": 34.801038496368356,
+      "span": 0,
+      "reason": "valid"
+    },
+    {
+      "x": 40,
+      "value": 147.12991601498976,
+      "coverage_s": 4.485831419442654,
+      "event_s": 39.69964206672844,
+      "span": 0,
+      "reason": "valid"
+    },
+    {
+      "x": 45,
+      "value": 153.83239057752323,
+      "coverage_s": 4.680418716090607,
+      "event_s": 44.78796861492858,
+      "span": 0,
+      "reason": "valid"
+    },
+    {
+      "x": 50,
+      "value": 154.4711314670605,
+      "coverage_s": 4.661065101044677,
+      "event_s": 49.86087808893191,
+      "span": 0,
+      "reason": "valid"
+    },
+    {
+      "x": 55,
+      "value": 158.44008047879154,
+      "coverage_s": 4.544304684927106,
+      "event_s": 54.789811432934954,
+      "span": 0,
+      "reason": "valid"
+    },
+    {
+      "x": 60,
+      "value": 156.83443917270316,
+      "coverage_s": 4.590828416245678,
+      "event_s": 59.74433889576128,
+      "span": 0,
+      "reason": "valid"
+    },
+    {
+      "x": 65,
+      "value": 159.61360375195156,
+      "coverage_s": 4.510893702512476,
+      "event_s": 64.65346056109135,
+      "span": 0,
+      "reason": "valid"
+    },
+    {
+      "x": 70,
+      "value": 161.31074574117446,
+      "coverage_s": 4.835387725821576,
+      "event_s": 69.90190048911839,
+      "span": 0,
+      "reason": "valid"
+    },
+    {
+      "x": 75,
+      "value": 161.73816791609053,
+      "coverage_s": 4.451639395183051,
+      "event_s": 74.6989303865831,
+      "span": 0,
+      "reason": "valid"
+    },
+    {
+      "x": 80,
+      "value": 162.06066125227116,
+      "coverage_s": 4.813012571791347,
+      "event_s": 79.89322663487167,
+      "span": 0,
+      "reason": "valid"
+    },
+    {
+      "x": 85,
+      "value": 161.53502942825133,
+      "coverage_s": 4.457237557379472,
+      "event_s": 84.74503938836229,
+      "span": 0,
+      "reason": "valid"
+    },
+    {
+      "x": 90,
+      "value": 160.96256080408267,
+      "coverage_s": 4.845847357941736,
+      "event_s": 89.9200085115709,
+      "span": 0,
+      "reason": "valid"
+    }
+  ],
+  "actions": [],
+  "gaps": [],
+  "predictions": [],
+  "actual_start_source": "step-events",
+  "actual_start_at": "2026-12-05T08:30:00+00:00",
+  "start_segment": null,
+  "start_device_s": null,
+  "detector_version": "running-step-events-v1",
+  "raw_file": "",
+  "label_version": "rhythm-labels-1",
+  "tail_coverage_s": 0.0,
+  "decisions": []
+}
