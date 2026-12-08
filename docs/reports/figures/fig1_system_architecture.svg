@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 520" width="1040" height="520" role="img" aria-label="BeatDance Studio 双层基线与连续引导系统架构图">
+<defs>
+  <style>
+    text { font-family: 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', Arial, sans-serif; fill: #0F172A; }
+    .mono { font-family: 'Cascadia Mono', 'Consolas', monospace; }
+    .title { font-size: 16px; font-weight: 700; }
+    .subtitle { font-size: 11.5px; fill: #475569; }
+    .panel-title { font-size: 13px; font-weight: 700; fill: #1B365D; }
+    .axis-label { font-size: 11px; font-weight: 600; fill: #334155; }
+    .tick { font-size: 10px; fill: #475569; }
+    .val { font-size: 9.5px; font-weight: 600; fill: #1E293B; }
+    .legend { font-size: 10.5px; fill: #1E293B; }
+    .box-title { font-size: 11.5px; font-weight: 700; }
+    .box-sub { font-size: 9.5px; fill: #475569; }
+  </style>
+  <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+    <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#1B365D"/>
+  </marker>
+  <marker id="arrow-dash" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+    <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#D95F02"/>
+  </marker>
+</defs>
+<rect width="1040" height="520" fill="#FFFFFF"/>
+<text x="28" y="34" class="title">Fig. 1  BeatDance Studio 双层个人基线与渐进连续引导端到端架构</text>
+<text x="28" y="54" class="subtitle">实线模块：主线已上线能力（Two-Stage FPCA + EWMA / Progressive Clock / Trend Baseline）   |   虚线模块：分支原型（人机闭环智能引导）</text>
+<rect x="740" y="18" width="272" height="42" rx="6" fill="#F8FAFC" stroke="#CBD5E1"/>
+<rect x="754" y="31" width="18" height="12" rx="2" fill="#EBF4F8" stroke="#2E86AB" stroke-width="1.5"/>
+<text x="778" y="41" class="legend">已实装主线模块</text>
+<rect x="890" y="31" width="18" height="12" rx="2" fill="#FFF7ED" stroke="#D95F02" stroke-width="1.5" stroke-dasharray="4 2"/>
+<text x="914" y="41" class="legend">闭环智能引导分支</text>
+<rect x="28" y="76" width="984" height="114" rx="10" fill="#F8FAFC" stroke="#CBD5E1"/>
+<text x="44" y="96" class="panel-title">① 赛前阶段：因果历史检索与目标冻结（Pre-Exercise）</text>
+<rect x="28" y="206" width="984" height="196" rx="10" fill="#F8FAFC" stroke="#CBD5E1"/>
+<text x="44" y="226" class="panel-title">② 运动中阶段：单事件源旁路预测 + 独立连续音乐时钟（In-Motion Real-Time Loop）</text>
+<rect x="28" y="418" width="984" height="84" rx="10" fill="#F8FAFC" stroke="#CBD5E1"/>
+<text x="44" y="438" class="panel-title">③ 赛后阶段：基线准入控制、进度归一化复盘与研究归档（Post-Exercise）</text>
+<rect x="46" y="108" width="210" height="68" rx="8" fill="#FFFFFF" stroke="#6C757D" stroke-width="1.6"/>
+<text x="151.0" y="130" text-anchor="middle" class="box-title">历史记录库 (SQLite)</text>
+<text x="151.0" y="147" text-anchor="middle" class="box-sub">include_in_baseline = 1</text>
+<text x="151.0" y="161" text-anchor="middle" class="box-sub">同协议因果截断 (started &lt; cutoff)</text>
+<rect x="296" y="108" width="230" height="68" rx="8" fill="#EBF4F8" stroke="#2E86AB" stroke-width="1.6"/>
+<text x="411.0" y="130" text-anchor="middle" class="box-title">两阶段 FPCA 先验拟合</text>
+<text x="411.0" y="147" text-anchor="middle" class="box-sub">巡航水位 + 起动偏移 + 后程形态</text>
+<text x="411.0" y="161" text-anchor="middle" class="box-sub">45天时间衰减 + 长度核 + 收缩</text>
+<rect x="566" y="108" width="200" height="68" rx="8" fill="#EBF4F8" stroke="#2E86AB" stroke-width="1.6"/>
+<text x="666.0" y="130" text-anchor="middle" class="box-title">开练意图与目标胶囊</text>
+<text x="666.0" y="147" text-anchor="middle" class="box-sub">自由 / 定目标 (距离·时长·跳数)</text>
+<text x="666.0" y="161" text-anchor="middle" class="box-sub">引导强度: follow / match / push</text>
+<rect x="806" y="108" width="190" height="68" rx="8" fill="#EBF4F8" stroke="#1B365D" stroke-width="1.6"/>
+<text x="901.0" y="130" text-anchor="middle" class="box-title">冻结快照 prior_baseline</text>
+<text x="901.0" y="147" text-anchor="middle" class="box-sub">写入 Take.snapshot</text>
+<text x="901.0" y="161" text-anchor="middle" class="box-sub">保证事后复盘绝对因果边界</text>
+<line x1="256" y1="142" x2="296" y2="142" stroke="#1B365D" stroke-width="1.6" marker-end="url(#arrow)"/>
+<line x1="526" y1="142" x2="566" y2="142" stroke="#1B365D" stroke-width="1.6" marker-end="url(#arrow)"/>
+<line x1="766" y1="142" x2="806" y2="142" stroke="#1B365D" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="46" y="242" width="165" height="72" rx="8" fill="#FFFFFF" stroke="#6C757D" stroke-width="1.6"/>
+<text x="128.5" y="264" text-anchor="middle" class="box-title">ESP32 腕带 IMU</text>
+<text x="128.5" y="281" text-anchor="middle" class="box-sub">UDP 5005 · 6轴流</text>
+<text x="128.5" y="295" text-anchor="middle" class="box-sub">PacketClock + 漂移拟合</text>
+<rect x="246" y="242" width="185" height="72" rx="8" fill="#EBF4F8" stroke="#2E86AB" stroke-width="1.6"/>
+<text x="338.5" y="264" text-anchor="middle" class="box-title">动作检测与边界跟踪</text>
+<text x="338.5" y="281" text-anchor="middle" class="box-sub">Loss Longer / 落脚摆臂</text>
+<text x="338.5" y="295" text-anchor="middle" class="box-sub">MotionBoundsTracker</text>
+<rect x="470" y="242" width="235" height="72" rx="8" fill="#EBF4F8" stroke="#1B365D" stroke-width="1.6"/>
+<text x="587.5" y="264" text-anchor="middle" class="box-title">三段式连续引导时钟</text>
+<text x="587.5" y="281" text-anchor="middle" class="box-sub">listening → settling (≤4 BPM/bar)</text>
+<text x="587.5" y="295" text-anchor="middle" class="box-sub">→ guiding (≤2 BPM/bar) ↔ break_hold</text>
+<rect x="748" y="242" width="248" height="72" rx="8" fill="#EBF4F8" stroke="#2A9D8F" stroke-width="1.6"/>
+<text x="872.0" y="264" text-anchor="middle" class="box-title">WebSocket + WebAudio</text>
+<text x="872.0" y="281" text-anchor="middle" class="box-sub">提前 ~280 ms 排程 + 音频回执</text>
+<text x="872.0" y="295" text-anchor="middle" class="box-sub">/live &amp; /stage 轻量非侵入提示</text>
+<line x1="211" y1="278" x2="246" y2="278" stroke="#1B365D" stroke-width="1.6" marker-end="url(#arrow)"/>
+<line x1="431" y1="278" x2="470" y2="278" stroke="#1B365D" stroke-width="1.6" marker-end="url(#arrow)"/>
+<text x="450.5" y="272.0" text-anchor="middle" class="val" fill="#1B365D">确认事件</text>
+<line x1="705" y1="278" x2="748" y2="278" stroke="#1B365D" stroke-width="1.6" marker-end="url(#arrow)"/>
+<text x="726.5" y="272.0" text-anchor="middle" class="val" fill="#1B365D">25ms tick</text>
+<rect x="246" y="330" width="240" height="60" rx="8" fill="#EBF4F8" stroke="#2E86AB" stroke-width="1.6"/>
+<text x="366.0" y="352" text-anchor="middle" class="box-title">旁路预测 LiveRhythm</text>
+<text x="366.0" y="369" text-anchor="middle" class="box-sub">Two-Stage FPCA + EWMA (默认)</text>
+<text x="366.0" y="383" text-anchor="middle" class="box-sub">预留纯 NumPy Residual-GRU 接口</text>
+<rect x="530" y="330" width="260" height="60" rx="8" fill="#FFF7ED" stroke="#D95F02" stroke-width="1.6" stroke-dasharray="6 3"/>
+<text x="660.0" y="352" text-anchor="middle" class="box-title">人机闭环智能引导 (SmartGuide)</text>
+<text x="660.0" y="369" text-anchor="middle" class="box-sub">锁相度 R · 有符号相位 · 顺应度 · MAD</text>
+<text x="660.0" y="383" text-anchor="middle" class="box-sub">四象限决策 + 编曲能量协同</text>
+<line x1="338" y1="314" x2="338" y2="330" stroke="#1B365D" stroke-width="1.6" marker-end="url(#arrow)"/>
+<line x1="486" y1="360" x2="530" y2="360" stroke="#D95F02" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#arrow-dash)"/>
+<text x="508.0" y="354.0" text-anchor="middle" class="val" fill="#D95F02">掉速/偏移</text>
+<line x1="615" y1="330" x2="615" y2="314" stroke="#D95F02" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#arrow-dash)"/>
+<text x="675.0" y="324.0" text-anchor="middle" class="val" fill="#D95F02">小节边界限幅目标</text>
+<line x1="896" y1="176" x2="896" y2="224" stroke="#1B365D" stroke-width="1.6" marker-end="url(#arrow)"/>
+<path d="M 896 176 L 896 196 L 588 196 L 588 242" fill="none" stroke="#1B365D" stroke-width="1.5" marker-end="url(#arrow)"/>
+<text x="742" y="192" text-anchor="middle" class="val" fill="#1B365D">起动 ±35% 护栏 &amp; 强度目标</text>
+<rect x="46" y="446" width="220" height="46" rx="8" fill="#EBF4F8" stroke="#2E86AB" stroke-width="1.6"/>
+<text x="156.0" y="468" text-anchor="middle" class="box-title">结束准入与轻量反馈</text>
+<text x="156.0" y="485" text-anchor="middle" class="box-sub">是否纳入个人基线 · 偏慢/刚好/偏快</text>
+<rect x="300" y="446" width="225" height="46" rx="8" fill="#FFFFFF" stroke="#6C757D" stroke-width="1.6"/>
+<text x="412.5" y="468" text-anchor="middle" class="box-title">研究归档自动落盘</text>
+<text x="412.5" y="485" text-anchor="middle" class="box-sub">rhythm_baseline.json + rhythm_round.json</text>
+<rect x="560" y="446" width="225" height="46" rx="8" fill="#EBF4F8" stroke="#2E86AB" stroke-width="1.6"/>
+<text x="672.5" y="468" text-anchor="middle" class="box-title">有效进度趋势基线</text>
+<text x="672.5" y="485" text-anchor="middle" class="box-sub">0.70–1.35× 窗口 · Q25–Q75 区间带</text>
+<rect x="820" y="446" width="176" height="46" rx="8" fill="#EBF4F8" stroke="#2A9D8F" stroke-width="1.6"/>
+<text x="908.0" y="468" text-anchor="middle" class="box-title">/review &amp;amp; /rhythms</text>
+<text x="908.0" y="485" text-anchor="middle" class="box-sub">我的当前基线看板 · 选段回听</text>
+<line x1="266" y1="469" x2="300" y2="469" stroke="#1B365D" stroke-width="1.6" marker-end="url(#arrow)"/>
+<line x1="525" y1="469" x2="560" y2="469" stroke="#1B365D" stroke-width="1.6" marker-end="url(#arrow)"/>
+<line x1="785" y1="469" x2="820" y2="469" stroke="#1B365D" stroke-width="1.6" marker-end="url(#arrow)"/>
+</svg>

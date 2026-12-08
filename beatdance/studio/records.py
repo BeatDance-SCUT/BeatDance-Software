@@ -267,10 +267,11 @@ class Records:
                                    (sport, stamp, take_id, existing["id"]))
                         db.execute("DELETE FROM motion_summaries WHERE record_id=?", (existing["id"],))
                 else:
-                    db.execute("""INSERT INTO motion_records(id,capture,take_id,source_key,started,sport,wear,origin,stamp)
-                                  VALUES (?,?,?,?,?,?,?,?,?)""",
+                    included = int(bool(snapshot.get("include_in_baseline", True)))
+                    db.execute("""INSERT INTO motion_records(id,capture,take_id,source_key,started,sport,wear,origin,stamp,include_in_baseline)
+                                  VALUES (?,?,?,?,?,?,?,?,?,?)""",
                                (take_id or uuid4().hex, capture, take_id, meta.get("studio_import"), started,
-                                sport, wear, origin, stamp))
+                                sport, wear, origin, stamp, included))
 
     def import_csv(self, data, sport, started=None, wear="未知佩戴", *, synthetic=False):
         sport = sport_id(sport)
@@ -467,7 +468,14 @@ class Records:
             snapshot = db.execute("SELECT snapshot FROM takes WHERE id=?", (row["take_id"],)).fetchone()
             guidance = json.loads(snapshot[0]).get("guidance_version") if snapshot else None
         return {**row, "metrics": summary, "works": related, "guidance": guidance,
+                "include_in_baseline": bool(row.get("include_in_baseline", 1)),
                 "detector": SPORTS.get(row["sport"], {}).get("detector")}
+
+    def set_baseline_inclusion(self, key, included):
+        self.sync()
+        with self.journal.connect() as db:
+            row = self.row(db, key)
+            db.execute("UPDATE motion_records SET include_in_baseline=? WHERE id=?", (int(bool(included)), row["id"]))
 
     def raw(self, key):
         with self.journal.connect() as db:
@@ -527,7 +535,7 @@ class Records:
 
     def trend_history(self, db, sport, cutoff):
         rows = db.execute("""SELECT * FROM motion_records WHERE sport=? AND started<?
-            AND origin<>'synthetic' AND deleted=0 ORDER BY started DESC,id""", (sport, cutoff))
+            AND origin<>'synthetic' AND deleted=0 AND include_in_baseline=1 ORDER BY started DESC,id""", (sport, cutoff))
         for row in rows:
             yield row, self.summary(db, row)
 
@@ -582,6 +590,7 @@ class Records:
             rows = db.execute("""SELECT m.*, t.snapshot AS take_snapshot FROM motion_records AS m
                 LEFT JOIN takes AS t ON m.take_id=t.id
                 WHERE m.sport='jump-rope' AND m.started<? AND m.deleted=0 AND m.origin<>'synthetic'
+                AND m.include_in_baseline=1
                 ORDER BY m.started,m.id""", (plan.started_at,)).fetchall()
             for row in rows:
                 snapshot = json.loads(row["take_snapshot"]) if row["take_snapshot"] else None
@@ -628,6 +637,7 @@ class Records:
             rows = db.execute("""SELECT m.*, t.snapshot AS take_snapshot FROM motion_records AS m
                 LEFT JOIN takes AS t ON m.take_id=t.id
                 WHERE m.sport='running' AND m.started<? AND m.deleted=0 AND m.origin<>'synthetic'
+                AND m.include_in_baseline=1
                 ORDER BY m.started,m.id""", (plan.started_at,)).fetchall()
             for row in rows:
                 record = None
@@ -692,7 +702,7 @@ class Records:
             if not row["sport"]:
                 return {"rows": [], "band": None, "broadened": False, "previous": None, "trend": None}
             candidates = db.execute("""SELECT * FROM motion_records WHERE sport=? AND started<?
-                AND origin<>'synthetic' AND deleted=0 ORDER BY started DESC""", (row["sport"], row["started"]))
+                AND origin<>'synthetic' AND deleted=0 AND include_in_baseline=1 ORDER BY started DESC""", (row["sport"], row["started"]))
             same, broader = [], []
             previous = None
             for item in candidates:
@@ -718,6 +728,50 @@ class Records:
             band = {"low": q1, "median": mid, "high": q3}
         return {"rows": chosen, "band": band, "previous": previous, "trend": trend,
                 "broadened": len(same) < 3 and len(chosen) > len(same)}
+
+    def baseline_overview(self, sport, cutoff, participant_id="studio-default"):
+        sport = sport_id(sport)
+        self.sync()
+        total_count = included_count = excluded_count = eligible_count = 0
+        eligible_summaries = []
+        with self.journal.connect() as db:
+            rows = db.execute("""SELECT * FROM motion_records WHERE sport=? AND deleted=0 AND origin<>'synthetic'
+                ORDER BY started DESC, id""", (sport,)).fetchall()
+            for row in rows:
+                total_count += 1
+                if not row["include_in_baseline"]:
+                    excluded_count += 1
+                    continue
+                included_count += 1
+                summary = self.summary(db, row)
+                if eligible(sport, summary):
+                    eligible_count += 1
+                    if len(eligible_summaries) < 10:
+                        eligible_summaries.append(summary)
+        if sport == "running":
+            plan = running_plan("studio-overview", participant_id, cutoff, "右腕 · 跑步预设",
+                                {"duration_s": None, "plan_known": False}, True)
+            prior = running_prior(plan, tuple(self.running_history(plan)))
+            prior_source = prior["running_baseline"]["source"]
+        else:
+            plan = studio_jump_plan("studio-overview", participant_id, cutoff, "默认佩戴",
+                                    {"jump_count": None}, True)
+            prior = jump_prior(plan, tuple(self.jump_history(plan)))
+            prior_source = prior["jump_baseline"]["source"]
+        freqs = [s["frequency"] for s in eligible_summaries if s.get("frequency") is not None]
+        band = None
+        if len(freqs) >= 3:
+            q1, mid, q3 = quantiles(freqs, n=4, method="inclusive")
+            band = {"low": round(q1, 2), "median": round(mid, 2), "high": round(q3, 2)}
+        recent_delta = round(median(freqs[:3]) - median(freqs[3:]), 2) if len(freqs) >= 4 else None
+        status = "ready" if eligible_count >= 3 else "warming" if eligible_count >= 1 else "cold"
+        return {
+            "sport": sport, "generated_at": cutoff, "status": status,
+            "total_count": total_count, "included_count": included_count, "excluded_count": excluded_count,
+            "eligible_count": eligible_count,
+            "cruise_median": round(prior["phases"]["cruise"], 2) if prior["phases"].get("cruise") is not None else None,
+            "band": band, "recent_delta": recent_delta, "prior_source": prior_source, "phases": prior["phases"],
+        }
 
 
 def records_csv(rows, sport):

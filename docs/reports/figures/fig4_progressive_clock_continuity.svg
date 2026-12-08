@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 420" width="980" height="420" role="img" aria-label="Progressive Continuous Music Clock Continuity">
+<defs>
+  <style>
+    text { font-family: 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', Arial, sans-serif; fill: #0F172A; }
+    .mono { font-family: 'Cascadia Mono', 'Consolas', monospace; }
+    .title { font-size: 16px; font-weight: 700; }
+    .subtitle { font-size: 11.5px; fill: #475569; }
+    .panel-title { font-size: 13px; font-weight: 700; fill: #1B365D; }
+    .axis-label { font-size: 11px; font-weight: 600; fill: #334155; }
+    .tick { font-size: 10px; fill: #475569; }
+    .val { font-size: 9.5px; font-weight: 600; fill: #1E293B; }
+    .legend { font-size: 10.5px; fill: #1E293B; }
+    .box-title { font-size: 11.5px; font-weight: 700; }
+    .box-sub { font-size: 9.5px; fill: #475569; }
+  </style>
+  <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+    <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#1B365D"/>
+  </marker>
+  <marker id="arrow-dash" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+    <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#D95F02"/>
+  </marker>
+</defs>
+<rect width="980" height="420" fill="#FFFFFF"/>
+<text x="28" y="32" class="title">Fig. 4  三段式渐进连续引导时钟仿真轨迹（起跑加速 → 8 秒断流保拍 → 后程掉速平滑顺应）</text>
+<text x="28" y="51" class="subtitle">直接运行 RunningContinuousGuide (run-guide-v1) 生成 · 独立音乐时钟 25 ms tick，磨合期 ≤4 BPM/bar，稳态 ≤2 BPM/bar</text>
+<rect x="70.0" y="96" width="37.4" height="250" fill="#F1F5F9"/>
+<rect x="107.4" y="96" width="112.6" height="250" fill="#EFF6FF"/>
+<text x="163.7" y="112" text-anchor="middle" class="val" fill="#475569">柔性磨合</text>
+<rect x="219.9" y="96" width="160.9" height="250" fill="#ECFDF5"/>
+<text x="300.4" y="112" text-anchor="middle" class="val" fill="#475569">稳定引导</text>
+<rect x="380.8" y="96" width="129.5" height="250" fill="#FEF3C7"/>
+<text x="445.6" y="112" text-anchor="middle" class="val" fill="#475569">断流保拍</text>
+<rect x="510.3" y="96" width="434.7" height="250" fill="#ECFDF5"/>
+<text x="727.7" y="112" text-anchor="middle" class="val" fill="#475569">稳定引导</text>
+<line x1="70" y1="346.0" x2="945" y2="346.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="62" y="349.5" text-anchor="end" class="tick">140</text>
+<line x1="70" y1="283.5" x2="945" y2="283.5" stroke="#E2E8F0" stroke-width="1"/>
+<text x="62" y="287.0" text-anchor="end" class="tick">150</text>
+<line x1="70" y1="221.0" x2="945" y2="221.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="62" y="224.5" text-anchor="end" class="tick">160</text>
+<line x1="70" y1="158.5" x2="945" y2="158.5" stroke="#E2E8F0" stroke-width="1"/>
+<text x="62" y="162.0" text-anchor="end" class="tick">170</text>
+<line x1="70" y1="96.0" x2="945" y2="96.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="62" y="99.5" text-anchor="end" class="tick">180</text>
+<line x1="70.0" y1="96" x2="70.0" y2="346" stroke="#E2E8F0" stroke-width="0.8"/>
+<text x="70.0" y="362" text-anchor="middle" class="tick">0s</text>
+<line x1="211.1" y1="96" x2="211.1" y2="346" stroke="#E2E8F0" stroke-width="0.8"/>
+<text x="211.1" y="362" text-anchor="middle" class="tick">10s</text>
+<line x1="352.3" y1="96" x2="352.3" y2="346" stroke="#E2E8F0" stroke-width="0.8"/>
+<text x="352.3" y="362" text-anchor="middle" class="tick">20s</text>
+<line x1="493.4" y1="96" x2="493.4" y2="346" stroke="#E2E8F0" stroke-width="0.8"/>
+<text x="493.4" y="362" text-anchor="middle" class="tick">30s</text>
+<line x1="634.5" y1="96" x2="634.5" y2="346" stroke="#E2E8F0" stroke-width="0.8"/>
+<text x="634.5" y="362" text-anchor="middle" class="tick">40s</text>
+<line x1="775.6" y1="96" x2="775.6" y2="346" stroke="#E2E8F0" stroke-width="0.8"/>
+<text x="775.6" y="362" text-anchor="middle" class="tick">50s</text>
+<line x1="916.8" y1="96" x2="916.8" y2="346" stroke="#E2E8F0" stroke-width="0.8"/>
+<text x="916.8" y="362" text-anchor="middle" class="tick">60s</text>
+<line x1="70" y1="96" x2="70" y2="346" stroke="#0F172A" stroke-width="1.2"/>
+<line x1="70" y1="346" x2="945" y2="346" stroke="#0F172A" stroke-width="1.2"/>
+<text x="24" y="221.0" text-anchor="middle" transform="rotate(-90 24 221.0)" class="axis-label">Cadence / Tempo (BPM)</text>
+<text x="507.5" y="380" text-anchor="middle" class="axis-label">运动时间 (s)</text>
+<path d="M 79.2 338.6 L 84.8 311.9 L 90.5 283.5 L 96.1 283.5 L 101.8 283.5 L 107.4 283.5 L 113.0 283.5 L 118.7 283.5 L 124.0 283.5 L 129.3 283.5 L 134.6 283.5 L 139.9 221.0 L 145.2 221.0 L 150.4 221.0 L 155.7 221.0 L 161.0 221.0 L 166.3 221.0 L 171.6 221.0 L 176.9 221.0 L 182.2 221.0 L 187.5 221.0 L 192.8 221.0 L 198.1 221.0 L 203.4 221.0 L 208.7 221.0 L 214.0 221.0 L 219.2 221.0 L 224.5 221.0 L 229.8 221.0 L 235.1 221.0 L 240.4 221.0 L 245.7 221.0 L 251.0 221.0 L 256.3 221.0 L 261.6 221.0 L 266.9 221.0 L 272.2 221.0 L 277.5 221.0 L 282.8 221.0 L 288.0 221.0 L 293.3 221.0 L 298.6 221.0 L 303.9 221.0 L 309.2 221.0 L 314.5 221.0 L 319.8 221.0 L 325.1 221.0 L 330.4 221.0 L 335.7 221.0 L 341.0 221.0 L 346.3 221.0 L 351.6 221.0 L 356.8 221.0 L 362.1 221.0 L 367.4 221.0 L 372.7 221.0 L 378.0 221.0" fill="none" stroke="#D95F02" stroke-width="2" stroke-dasharray="4 2"/>
+<path d="M 494.4 221.0 L 499.7 221.0 L 505.0 221.0 L 510.3 221.0 L 515.6 221.0 L 520.9 221.0 L 526.2 221.0 L 531.5 221.0 L 536.8 221.0 L 542.1 221.0 L 547.4 221.0 L 552.7 221.0 L 558.0 221.0 L 563.2 221.0 L 568.5 221.0 L 573.8 221.0 L 579.1 221.0 L 584.4 221.0 L 589.7 221.0 L 595.0 221.0 L 600.3 221.0 L 605.6 221.0 L 610.9 221.0 L 616.2 221.0 L 621.5 221.0 L 626.8 221.0 L 632.0 221.0 L 637.3 221.0 L 642.6 221.0 L 647.9 221.0 L 653.2 221.0 L 658.5 221.0 L 663.8 221.0 L 669.1 221.0 L 674.4 221.0 L 679.7 221.0 L 685.0 221.0 L 690.3 221.0 L 695.6 221.0 L 700.8 221.0 L 706.1 221.0 L 711.4 221.0 L 716.7 221.0 L 722.0 221.0 L 727.3 221.0 L 732.6 221.0 L 737.9 221.0 L 743.2 221.0 L 748.5 221.0 L 753.8 221.0 L 759.1 221.0 L 764.4 221.0 L 769.6 221.0 L 774.9 221.0 L 780.2 221.0 L 785.5 221.0 L 790.8 221.0 L 796.1 221.0 L 801.4 221.0 L 806.7 221.0 L 812.0 221.0 L 817.6 221.0 L 823.3 221.0 L 828.9 221.0 L 834.6 283.5 L 840.2 283.5 L 845.9 283.5 L 851.5 283.5 L 857.1 283.5 L 862.8 283.5 L 868.4 283.5 L 874.1 283.5 L 879.7 283.5 L 885.4 283.5 L 891.0 283.5 L 896.7 283.5 L 902.3 283.5 L 908.0 283.5 L 913.6 283.5 L 919.2 283.5 L 924.9 283.5 L 930.5 283.5 L 936.2 283.5 L 941.8 283.5" fill="none" stroke="#D95F02" stroke-width="2" stroke-dasharray="4 2"/>
+<path d="M 113.0 283.5 L 118.7 283.5 L 124.3 283.5 L 130.0 283.5 L 135.6 283.5 L 141.3 283.5 L 146.9 283.5 L 152.6 283.5 L 158.2 283.5 L 163.9 277.2 L 169.5 271.0 L 175.0 264.8 L 180.6 258.5 L 186.1 252.2 L 191.5 246.0 L 197.0 239.8 L 202.3 233.5 L 207.7 227.2 L 213.0 221.0 L 218.3 221.0 L 223.6 221.0 L 228.9 221.0 L 234.2 221.0 L 239.5 221.0 L 244.8 221.0 L 250.1 221.0 L 255.4 221.0 L 260.7 221.0 L 266.0 221.0 L 271.2 221.0 L 276.5 221.0 L 281.8 221.0 L 287.1 221.0 L 292.4 221.0 L 297.7 221.0 L 303.0 221.0 L 308.3 221.0 L 313.6 221.0 L 318.9 221.0 L 324.2 221.0 L 329.5 221.0 L 334.8 221.0 L 340.0 221.0 L 345.3 221.0 L 350.6 221.0 L 355.9 221.0 L 361.2 221.0 L 366.5 221.0 L 371.8 221.0 L 377.1 221.0 L 382.4 221.0 L 387.7 221.0 L 393.0 221.0 L 398.3 221.0 L 403.6 221.0 L 408.8 221.0 L 414.1 221.0 L 419.4 221.0 L 424.7 221.0 L 430.0 221.0 L 435.3 221.0 L 440.6 221.0 L 445.9 221.0 L 451.2 221.0 L 456.5 221.0 L 461.8 221.0 L 467.1 221.0 L 472.4 221.0 L 477.6 221.0 L 482.9 221.0 L 488.2 221.0 L 493.5 221.0 L 498.8 221.0 L 504.1 221.0 L 509.4 221.0 L 514.7 221.0 L 520.0 221.0 L 525.3 221.0 L 530.6 221.0 L 535.9 221.0 L 541.2 221.0 L 546.4 221.0 L 551.7 221.0 L 557.0 221.0 L 562.3 221.0 L 567.6 221.0 L 572.9 221.0 L 578.2 221.0 L 583.5 221.0 L 588.8 221.0 L 594.1 221.0 L 599.4 221.0 L 604.7 221.0 L 610.0 221.0 L 615.2 221.0 L 620.5 221.0 L 625.8 221.0 L 631.1 221.0 L 636.4 221.0 L 641.7 221.0 L 647.0 221.0 L 652.3 221.0 L 657.6 221.0 L 662.9 221.0 L 668.2 221.0 L 673.5 221.0 L 678.8 221.0 L 684.1 221.0 L 689.3 221.0 L 694.6 221.0 L 699.9 221.0 L 705.2 221.0 L 710.5 221.0 L 715.8 221.0 L 721.1 221.0 L 726.4 221.0 L 731.7 221.0 L 737.0 221.0 L 742.3 221.0 L 747.6 221.0 L 752.9 221.0 L 758.1 221.0 L 763.4 221.0 L 768.7 221.0 L 774.0 221.0 L 779.3 221.0 L 784.6 221.0 L 789.9 221.0 L 795.2 221.0 L 800.5 221.0 L 805.8 221.0 L 811.1 221.0 L 816.4 221.0 L 821.7 221.0 L 826.9 221.0 L 832.2 221.0 L 837.5 221.0 L 842.8 221.0 L 848.1 221.0 L 853.4 221.0 L 858.7 221.0 L 864.0 221.0 L 869.3 221.0 L 874.6 221.0 L 879.9 221.0 L 885.2 221.0 L 890.5 221.0 L 895.7 221.0 L 901.0 221.0 L 906.3 221.0 L 911.6 221.0 L 916.9 221.0 L 922.2 221.0 L 927.5 221.0 L 932.8 221.0 L 938.1 221.0 L 943.4 221.0 L 948.7 221.0" fill="none" stroke="#1B365D" stroke-width="2.6"/>
+<rect x="650" y="102" width="286" height="44" rx="5" fill="#FFFFFF" stroke="#CBD5E1"/>
+<line x1="664" y1="118" x2="692" y2="118" stroke="#1B365D" stroke-width="2.6"/>
+<text x="698" y="122" class="legend">音乐时钟输出 BPM（连续无断拍）</text>
+<line x1="664" y1="136" x2="692" y2="136" stroke="#D95F02" stroke-width="2" stroke-dasharray="4 2"/>
+<text x="698" y="140" class="legend">实测步频（断流区间留空）</text>
+</svg>

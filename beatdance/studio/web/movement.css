@@ -259,3 +259,9 @@
 @media (prefers-reduced-motion: reduce) {
   .movement-main *, .projection * { animation: none !important; transition: none !important; }
 }
+
+.baseline-opt{display:inline-flex;align-items:center;gap:.45rem;font-size:.92rem;color:var(--muted)}
+.pace-feel-group{display:inline-flex;align-items:center;gap:.45rem;flex-wrap:wrap}
+.pace-feel-group[hidden]{display:none}
+.pace-feel-group button[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft,rgba(46,134,171,.14));font-weight:600}
+.baseline-overview{margin-block:1rem}

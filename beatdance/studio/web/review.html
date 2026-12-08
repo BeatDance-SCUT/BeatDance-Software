@@ -32,6 +32,22 @@
         </div>
         <div class="summary-print" aria-hidden="true"><i></i><i></i><i></i><b></b></div>
       </section>
+      <section class="panel session-panel baseline-control" id="review-baseline-control" aria-labelledby="baseline-control-title">
+        <div class="section-head">
+          <h2 id="baseline-control-title">个人基线与本轮反馈</h2>
+          <span id="baseline-inclusion-badge" class="hint"></span>
+        </div>
+        <div class="button-row">
+          <button type="button" id="toggle-baseline-inclusion">移出个人基线</button>
+          <span id="pace-feel-group" class="pace-feel-group" role="group" aria-label="本次节奏体感" hidden>
+            <span class="hint">今天节奏：</span>
+            <button type="button" data-pace-feel="slow">偏慢</button>
+            <button type="button" data-pace-feel="just_right">刚好</button>
+            <button type="button" data-pace-feel="fast">偏快</button>
+          </span>
+        </div>
+        <p id="baseline-control-status" class="hint" role="status"></p>
+      </section>
       <section class="panel session-panel evidence-spotlight" aria-labelledby="spotlight-title">
         <span class="excerpt-mark" aria-hidden="true"><i></i><i></i><b></b></span>
         <div><h2 id="spotlight-title">本次节律片段</h2><p id="spotlight-detail"></p><p id="review-trend-note"></p></div>

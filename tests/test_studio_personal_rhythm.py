@@ -227,3 +227,79 @@ class GRUParityTests(unittest.TestCase):
                 result = expected(torch.from_numpy(rows[None]), torch.from_numpy(context[None]),
                                   torch.tensor([size]))[0].numpy()
             np.testing.assert_allclose(model._forward(rows, context), result, rtol=0, atol=1e-5)
+
+
+class BaselineControlTests(unittest.TestCase):
+    def test_baseline_inclusion_toggle_and_overview(self):
+        from beatdance.studio.materials import Materials
+        from beatdance.studio.works import Works
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            journal = Journal(root / "studio")
+            materials = Materials(root)
+            works = Works(journal, materials)
+            records = Records(journal, materials, works)
+
+            def put(key, started, seconds, *, included=1):
+                with journal.connect() as db:
+                    db.execute("""INSERT INTO motion_records (id, started, sport, wear, origin, deleted, include_in_baseline)
+                                   VALUES (?, ?, 'running', 'right', 'capture', 0, ?)""", (key, started, included))
+                    db.execute("INSERT INTO motion_summaries VALUES (?, 4, ?)", (key, encode(run_summary(seconds))))
+
+            put("r1", "2026-12-01T00:00:00+00:00", 40, included=1)
+            put("r2", "2026-12-02T00:00:00+00:00", 40, included=1)
+            put("r3", "2026-12-03T00:00:00+00:00", 40, included=0)
+            put("target", "2026-12-04T00:00:00+00:00", 40, included=1)
+
+            overview_before = records.baseline_overview("running", "2026-12-05T00:00:00+00:00")
+            self.assertEqual(overview_before["total_count"], 4)
+            self.assertEqual(overview_before["included_count"], 3)
+            self.assertEqual(overview_before["excluded_count"], 1)
+            self.assertEqual(overview_before["eligible_count"], 3)
+            self.assertEqual(overview_before["status"], "ready")
+
+            base_before = records.baseline("target")
+            self.assertEqual(base_before["trend"]["history_count"], 2)
+
+            records.set_baseline_inclusion("r3", True)
+            base_after = records.baseline("target")
+            self.assertEqual(base_after["trend"]["history_count"], 3)
+            self.assertEqual(base_after["trend"]["status"], "ready")
+
+            records.set_baseline_inclusion("r1", False)
+            overview_after = records.baseline_overview("running", "2026-12-05T00:00:00+00:00")
+            self.assertEqual(overview_after["excluded_count"], 1)
+            self.assertEqual(records.detail("r1")["include_in_baseline"], False)
+
+    def test_end_with_include_in_baseline_false_preserves_archive_and_excludes_from_baseline(self):
+        from beatdance.studio.materials import Materials
+        from beatdance.studio.works import Works
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            journal = Journal(root / "studio")
+            recordings = root / "recordings"
+            materials = Materials(root)
+            materials.store.recordings = recordings
+            works = Works(journal, materials)
+            records = Records(journal, materials, works)
+            key = uuid4().hex
+            snapshot = {**DEFAULT_SNAPSHOT, "sport": "running", "preset": "running-dnb",
+                        "mode": MODE, "guidance_version": RunningContinuousGuide.version,
+                        "guidance_intensity": "push", "rhythm_target": "free",
+                        "running_target": resolve_running_target("free"),
+                        "prior_baseline": freeze_prior(None, "running", "right", STARTED, None, "elapsed_s")}
+            take = Take(journal, recordings, key, snapshot, "127.0.0.1", 1000.0, started_utc=STARTED)
+            try:
+                for step in range(40):
+                    now = 1000.5 + step * 0.4
+                    take.push(IMUSample(step + 1, round((step * 0.4) * 1e6), 0, 0, 4.5, 0, 120.0, 0), now, True)
+                take.finish(1020.0, "saved", include_in_baseline=False)
+            finally:
+                take.csv.close()
+            self.assertTrue((take.path / "imu_raw.csv").is_file())
+            self.assertTrue((take.path / "rhythm_round.json").is_file())
+            detail = records.detail(key, take_alias=True)
+            self.assertFalse(detail["include_in_baseline"])
+            self.assertEqual(records.baseline_overview("running", "2026-12-10T00:00:00+00:00")["excluded_count"], 1)

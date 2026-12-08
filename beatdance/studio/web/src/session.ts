@@ -121,6 +121,9 @@ let profileLoad: Promise<unknown> | undefined;
 const pending = new Map<string, Receipt[]>();
 const sportField = element<HTMLSelectElement>("live-sport");
 const modeField = element<HTMLSelectElement>("rope-mode");
+const intensityField = element<HTMLSelectElement>("guidance-intensity");
+const intensityLabel = element("intensity-label");
+const endIncludeBaseline = element<HTMLInputElement>("end-include-baseline");
 const styleField = element<HTMLSelectElement>("running-style");
 const project = element<HTMLButtonElement>("project");
 const stopProject = element<HTMLButtonElement>("stop-project");
@@ -572,7 +575,9 @@ function update(next: Status) {
   active.hidden = !inMotion;
   element("back-home").hidden = inMotion;
   stage.dataset.state = next.state;
-  sportField.disabled = styleField.disabled = modeField.disabled = Boolean(inMotion || next.calibrating || next.trial);
+  sportField.disabled = styleField.disabled = modeField.disabled = intensityField.disabled = Boolean(inMotion || next.calibrating || next.trial);
+  const guideMode = modeField.value === "personal-guide";
+  intensityLabel.hidden = !guideMode;
   targetField.disabled = sportField.disabled;
   if (next.sport) sportField.value = next.sport;
   else if (pendingTake && homeReady?.sport) sportField.value = homeReady.sport;
@@ -660,7 +665,7 @@ function update(next: Status) {
     const prior = next.personal_rhythm?.prior_median;
     const shift = next.personal_rhythm?.today_offset;
     const source = next.personal_rhythm?.prior_source;
-    const reference = source === "running-default" ? "默认巡航参考" : source === "cohort" ? "同组巡航参考" : "个人巡航参考";
+    const reference = source === "running-default" || source === "jumprope-default" ? "默认巡航参考" : source === "cohort" ? "同组巡航参考" : "个人巡航参考";
     rhythmDetail.hidden = prior == null;
     rhythmDetail.textContent = prior == null ? "" : reference + " " + prior.toFixed(1) + " " + sports[sport].unit
       + (shift == null ? "" : " · 今日偏移 " + (shift > 0 ? "+" : "") + shift.toFixed(1) + " " + sports[sport].unit);
@@ -813,7 +818,8 @@ async function listenDefault() {
 async function startMotion() {
   await profileLoad;
   startKey ??= crypto.randomUUID();
-  const result = await send("start", {id: startKey, mode: modeField.value, ...targetPayload(),
+  const result = await send("start", {id: startKey, mode: modeField.value,
+    guidance_intensity: intensityField.value, ...targetPayload(),
     ...(selectedSport() === "running" ? {preset: styleField.value} : instrument.selection())});
   startKey = undefined;
   update(result);
@@ -893,7 +899,7 @@ mark.onclick = handle(async () => {
 });
 end.onclick = handle(async () => {
   if (!status?.id) return;
-  const saved = await changeTransport("end");
+  const saved = await changeTransport("end", {include_in_baseline: endIncludeBaseline.checked});
   if (!saved) return;
   await flushReceipts();
   await flushReceipts();

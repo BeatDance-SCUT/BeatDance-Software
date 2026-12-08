@@ -338,6 +338,11 @@ class StudioHandler(BaseHTTPRequestHandler):
             if any(value is not None and (type(value) is not int or not 1 <= value <= 10)
                    for value in values.values()):
                 raise ValueError("自评请填写 1–10 的整数。")
+            pace_feel = data.get("pace_feel")
+            if pace_feel is not None and pace_feel not in ("slow", "just_right", "fast"):
+                raise ValueError("节奏感受参数无效。")
+            if pace_feel is not None:
+                values["pace_feel"] = pace_feel
             self.space.journal.assess(identity(data.get("id")), values)
             self.send_json({"ok": True})
         elif path.startswith("/api/rhythms/"):
@@ -564,6 +569,9 @@ class StudioHandler(BaseHTTPRequestHandler):
                 return self.send_content(records_csv(rows, sport), "text/csv; charset=utf-8", headers=[
                     ("Content-Disposition", f'attachment; filename="BeatDance-{sport}-records.csv"')])
             return self.send_json(rows)
+        if not history and parts == ["overview"]:
+            sport = params.get("sport", ["jump-rope"])[0]
+            return self.send_json(records.baseline_overview(sport, utc_now(), participant_id=self.account["id"]))
         key = identity(parts[0])
         if len(parts) == 1:
             if history:
@@ -610,6 +618,12 @@ class StudioHandler(BaseHTTPRequestHandler):
             sport = sport_id(data.get("sport")) if action == "classify" else None
             records.change(identity(data.get("id")), sport)
             return self.send_json({"ok": True})
+        if action == "baseline-inclusion":
+            included = data.get("include_in_baseline")
+            if type(included) is not bool:
+                raise ValueError("基线纳入标记无效。")
+            records.set_baseline_inclusion(identity(data.get("id")), included)
+            return self.send_json({"ok": True, "include_in_baseline": included})
         raise LookupError
 
     def upload_wav(self, path):

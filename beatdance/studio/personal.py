@@ -63,9 +63,14 @@ class PersonalImport:
             "works": "id,title,created,updated,head,source_key,favorite,archived",
             "revisions": "id,work_id,parent,created,asset,body",
             "exports": "id,revision,format,size,hash,created",
-            "motion_records": "id,capture,take_id,source_key,started,sport,wear,origin,stamp,deleted",
         }
         rows = {name: read_rows(old, name, cols) for name, cols in columns.items()}
+        record_cols = "id,capture,take_id,source_key,started,sport,wear,origin,stamp,deleted"
+        if old.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='motion_records'").fetchone():
+            available = {col["name"] for col in old.execute("PRAGMA table_info(motion_records)")}
+            if "include_in_baseline" in available:
+                record_cols += ",include_in_baseline"
+        rows["motion_records"] = read_rows(old, "motion_records", record_cols)
         for name in rows:
             maps[name] = {checked_id(row["id"]): uuid4().hex for row in rows[name]}
         profiles, takes, works, revisions, exports, records = (maps[name] for name in (
@@ -213,7 +218,8 @@ class PersonalImport:
             if source and db.execute("SELECT 1 FROM motion_records WHERE source_key=?", (source,)).fetchone():
                 source = None
             insert(db, "motion_records", (records[row["id"]], key, takes.get(row["take_id"]), source, row["started"],
-                                          row["sport"], row["wear"], row["origin"], "", row["deleted"]))
+                                          row["sport"], row["wear"], row["origin"], "", row["deleted"],
+                                          int(bool(row.get("include_in_baseline", 1)))))
         return {name: len(items) for name, items in rows.items()}
 
 

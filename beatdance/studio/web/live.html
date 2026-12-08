@@ -139,6 +139,7 @@
           <div class="form-row">
             <label>运动项目 <select id="live-sport"><option value="jump-rope">跳绳</option><option value="running">跑步</option></select></label>
             <label id="rope-mode-label">节拍模式 <select id="rope-mode"><option value="personal-guide">个人节律引导</option><option value="motion">自由跟随</option></select></label>
+            <label id="intensity-label">引导强度 <select id="guidance-intensity"><option value="follow">不参考过往基线（随今日状态）</option><option value="match" selected>贴合个人基线（默认）</option><option value="push">轻度超越基线（挑战）</option></select></label>
             <label id="running-style-label" hidden>跑步声音 <select id="running-style"></select></label>
           </div>
       <div id="rope-instrument">
@@ -204,6 +205,7 @@
             <button type="button" id="mute-take" aria-pressed="false">静音</button>
             <button type="button" id="pause-take">暂停</button>
             <button type="button" id="resync-take">突出下一小节主拍</button>
+            <label class="baseline-opt"><input type="checkbox" id="end-include-baseline" checked> 结束时纳入个人基线</label>
             <button type="button" id="end-take" class="primary">结束</button>
           </div>
         </section>

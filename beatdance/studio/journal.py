@@ -24,7 +24,8 @@ CREATE TABLE IF NOT EXISTS receipts (
 CREATE TABLE IF NOT EXISTS motion_records (
     id TEXT PRIMARY KEY, capture TEXT UNIQUE, take_id TEXT UNIQUE REFERENCES takes(id),
     source_key TEXT UNIQUE, started TEXT NOT NULL, sport TEXT, wear TEXT NOT NULL,
-    origin TEXT NOT NULL, stamp TEXT NOT NULL DEFAULT '', deleted INTEGER NOT NULL DEFAULT 0
+    origin TEXT NOT NULL, stamp TEXT NOT NULL DEFAULT '', deleted INTEGER NOT NULL DEFAULT 0,
+    include_in_baseline INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS motion_period ON motion_records(sport, started);
 CREATE TABLE IF NOT EXISTS motion_summaries (
@@ -49,6 +50,9 @@ class Journal:
                 raise ValueError("此作品库由更新的 Studio 创建。")
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(motion_records)")}
+            if "include_in_baseline" not in columns:
+                db.execute("ALTER TABLE motion_records ADD COLUMN include_in_baseline INTEGER NOT NULL DEFAULT 1")
             db.execute(f"PRAGMA user_version={JOURNAL_VERSION}")
             db.execute("UPDATE takes SET status='recoverable' WHERE status='recording'")
             db.execute("PRAGMA trusted_schema=OFF")
@@ -78,9 +82,13 @@ class Journal:
             ])
             db.execute("UPDATE takes SET duration=? WHERE id=?", (duration, take_id))
 
-    def finish(self, take_id, status, duration):
+    def finish(self, take_id, status, duration, *, snapshot=None):
         with self.connect() as db:
-            db.execute("UPDATE takes SET status=?,duration=? WHERE id=?", (status, duration, take_id))
+            if snapshot is None:
+                db.execute("UPDATE takes SET status=?,duration=? WHERE id=?", (status, duration, take_id))
+            else:
+                db.execute("UPDATE takes SET status=?,duration=?,snapshot=? WHERE id=?",
+                           (status, duration, encode(snapshot), take_id))
 
     def acknowledge(self, take_id, receipts):
         with self.connect() as db:

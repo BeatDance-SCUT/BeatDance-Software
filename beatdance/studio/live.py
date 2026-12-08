@@ -40,6 +40,7 @@ RECOVERY_SECONDS = 30
 SOURCE_TIMEOUT = 5
 ARRIVAL_GAP_SECONDS = 0.25
 FIT_FIELDS = ("initial_actions", "window", "min_period_s", "max_period_s", "fresh_s", "initial_spread")
+GUIDANCE_INTENSITIES = ("follow", "match", "push")
 
 
 def identity(value):
@@ -472,15 +473,18 @@ class Take:
         return {**self.running_distance.snapshot(**options),
                 "active_distance_m": distance_in_bounds(self.distance_steps, bounds)}
 
-    def finish(self, now, status):
+    def finish(self, now, status, *, include_in_baseline=None):
         self.interrupt(now, "ended", status)
         if self.guided:
             self.log_guidance(now)
             self.player(now, "end")
             self.flush(now)
+        if include_in_baseline is not None:
+            self.snapshot["include_in_baseline"] = include_in_baseline
         if self.rhythm and status == "saved":
             self.rhythm.finish(self.path, now - self.started, status)
-        self.journal.finish(self.id, status, now - self.started + TAIL)
+        self.journal.finish(self.id, status, now - self.started + TAIL,
+                            snapshot=self.snapshot if include_in_baseline is not None else None)
         self.csv.close()
         self.write_metadata("stopped")
 
@@ -614,12 +618,12 @@ class LiveStudio:
         except (OSError, DatabaseError):
             pass
 
-    def finish(self, now, status):
+    def finish(self, now, status, *, include_in_baseline=None):
         take = self.take
         if take is None:
             return self.last_id
         try:
-            take.finish(now, status)
+            take.finish(now, status, include_in_baseline=include_in_baseline)
         except (OSError, ValueError, DatabaseError) as error:
             self.fail_take(error)
             raise
@@ -822,6 +826,9 @@ class LiveStudio:
                 mode = data.get("mode", "motion")
                 if mode not in ("motion", MODE):
                     raise ValueError("请选择适用于该运动的节拍模式。")
+                intensity = data.get("guidance_intensity", "match")
+                if intensity not in GUIDANCE_INTENSITIES:
+                    raise ValueError("请选择有效的引导强度。")
                 target = data.get("rhythm_target", "free")
                 cutoff = datetime.now(timezone.utc).isoformat()
                 plan = None
@@ -846,6 +853,7 @@ class LiveStudio:
                     plan = studio_jump_plan(key, self.participant_id or snapshot["profile"], cutoff,
                                             snapshot["wear"], resolved, mode == MODE)
                 snapshot.update(rhythm_target=target, account_id=self.participant_id,
+                                guidance_intensity=intensity,
                                 prior_baseline=freeze_prior(self.records, sport, snapshot["wear"], cutoff,
                                                             length, unit, plan=plan))
                 if mode == MODE:
@@ -861,8 +869,11 @@ class LiveStudio:
                 self.error = None
             elif action == "end":
                 key = identity(data.get("id"))
+                include = data.get("include_in_baseline")
+                if include is not None and type(include) is not bool:
+                    raise ValueError("基线纳入标记无效。")
                 if self.take and self.take.id == key:
-                    self.finish(now, "saved")
+                    self.finish(now, "saved", include_in_baseline=include)
                 self.journal.take(key)
                 return {**self.status(client), "saved": key}
             elif action == "mark":

@@ -28,6 +28,19 @@ interface Baseline {
   broadened: boolean;
   previous: {id: string; day: string} | null;
 }
+interface BaselineOverview {
+  sport: Sport;
+  status: "cold" | "warming" | "ready";
+  total_count: number;
+  included_count: number;
+  excluded_count: number;
+  eligible_count: number;
+  cruise_median: number | null;
+  band: {low: number; median: number; high: number} | null;
+  recent_delta: number | null;
+  prior_source: string;
+  phases: Record<string, number | null>;
+}
 type Point = {x: number; y: number | null; run?: number};
 const states: Record<string, string> = {active: "有效运动", pause: "主动暂停", gap: "设备断流", uncertain: "证据不足"};
 const input = (id: string) => element<HTMLInputElement>(id);
@@ -286,6 +299,7 @@ async function refresh(keepId?: string, against?: string, at?: number, until?: n
   element<HTMLButtonElement>("rhythm-export").disabled = false;
   const isSport = sport === "jump-rope" || sport === "running";
   element("trend-panel").hidden = !isSport || !rows.length;
+  void loadOverview(isSport ? sport : undefined, serial);
   element("portrait-empty").hidden = !!rows.length;
   document.querySelector<HTMLButtonElement>("#widen-range")!.hidden = range.value === "30";
   element("rhythm-date-caption").textContent = (params.get("from") ?? "") + "  →  " + (params.get("to") ?? "");
@@ -299,6 +313,44 @@ async function refresh(keepId?: string, against?: string, at?: number, until?: n
   status.textContent = rows.length ? "" : "这个日期范围内没有符合条件的记录。";
   if (keepId) await navigateRecord(keepId, against, at, until);
   else history.replaceState(null, "", "/rhythms" + applied);
+}
+
+async function loadOverview(sport: Sport | undefined, serial: number) {
+  const card = element("baseline-overview");
+  if (!sport) {card.hidden = true; return;}
+  try {
+    const data = await request<BaselineOverview>("/api/rhythms/overview?sport=" + sport);
+    if (serial !== queryNumber) return;
+    const unit = sports[sport].unit;
+    const statusLabels = {cold: "冷启动中（0/3）", warming: `样本积累中（${data.eligible_count}/3）`, ready: "个人基线已就绪"};
+    const sourceLabels: Record<string, string> = {
+      "running-default": "默认先验", "jumprope-default": "默认先验",
+      "cohort": "人群先验", "personal-plus-default": "个人 + 默认融合", "personal-plus-cohort": "个人 + 人群融合",
+    };
+    element("overview-status-badge").textContent = `${statusLabels[data.status]} · ${sourceLabels[data.prior_source] ?? data.prior_source}`;
+    const items: [string, string, string][] = [
+      ["当前巡航基线", data.cruise_median == null ? "—" : shown(data.cruise_median), unit],
+      ["中间 50% 区间", data.band ? `${shown(data.band.low)}–${shown(data.band.high)}` : "—", unit],
+      ["纳入基线记录", `${data.eligible_count}/${data.total_count}`, "轮"],
+      ["近期趋势变化", data.recent_delta == null ? "—" : signed(data.recent_delta), unit],
+    ];
+    element("overview-readouts").replaceChildren(...items.map(([title, value, suffixText]) => {
+      const box = document.createElement("div");
+      const dt = document.createElement("dt");
+      const dd = document.createElement("dd");
+      const small = document.createElement("small");
+      dt.textContent = title;
+      dd.textContent = value;
+      if (value !== "—") {small.textContent = suffixText; dd.append(small);}
+      box.append(dt, dd);
+      return box;
+    }));
+    const startVal = data.phases.start == null ? "—" : `${shown(data.phases.start)} ${unit}`;
+    element("overview-note").textContent = `起动参考 ${startVal} · 已排除 ${data.excluded_count} 轮未纳入记录（可在单次复盘页随时调整）`;
+    card.hidden = false;
+  } catch {
+    card.hidden = true;
+  }
 }
 
 function histogram(data: Metrics) {

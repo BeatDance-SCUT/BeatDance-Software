@@ -6,7 +6,7 @@ import {drawOverlay, effectiveAxis, rhythmCue, trendMessage, trendOverlay, type 
 
 type MusicVersion = {id: string; title: string; revision: string; duration: number; offset: number};
 type Pair = {time: number; offset_seconds: number | null};
-type Assessment = Record<"effort" | "comfort" | "difficulty", number | null>;
+type Assessment = Record<"effort" | "comfort" | "difficulty", number | null> & {pace_feel?: "slow" | "just_right" | "fast" | null};
 interface Guide {
   version: string;
   beats: {time_s: number; bpm: number | null; status: string; take_segment?: number; section: number}[];
@@ -23,6 +23,7 @@ interface Guide {
 interface Detail extends MotionRow {
   origin: string;
   capture: string | null;
+  include_in_baseline?: boolean;
   metrics: MotionMetrics | null;
   works: MusicVersion[];
   previous: {id: string; day: string} | null;
@@ -287,6 +288,7 @@ async function initialize() {
   element("review-rate-label").textContent = sport ? "典型" + (record.sport === "running" ? "步频" : "跳频") : "典型频率";
   element("review-rate").textContent = metrics?.frequency == null ? "—" : String(Math.round(metrics.frequency));
   element("review-rate-unit").textContent = sport?.unit ?? "";
+  syncBaselineControl();
   element("curve-caption").textContent = record.sport === "running" ? "步频" : "跳频";
   const guide = record.take?.guide;
   const triggers: Record<string, string> = {start: "等待连续动作", cadence_fit: "已拟合首拍", cadence_converged: "速度趋稳",
@@ -473,6 +475,43 @@ element<HTMLFormElement>("review-classify").onsubmit = async event => {
     location.reload();
   } catch (error) {report(error);}
 };
+function syncBaselineControl() {
+  const included = record.include_in_baseline !== false;
+  element("baseline-inclusion-badge").textContent = included ? "当前状态：已纳入个人基线" : "当前状态：仅保存记录（未纳入基线）";
+  element("toggle-baseline-inclusion").textContent = included ? "移出个人基线" : "纳入个人基线";
+  const feelGroup = element("pace-feel-group");
+  feelGroup.hidden = !record.take;
+  const activeFeel = record.take?.assessment?.pace_feel;
+  for (const button of feelGroup.querySelectorAll<HTMLButtonElement>("[data-pace-feel]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.paceFeel === activeFeel));
+  }
+}
+
+element<HTMLButtonElement>("toggle-baseline-inclusion").onclick = async () => {
+  const next = record.include_in_baseline === false;
+  const status = element("baseline-control-status");
+  try {
+    await request("/api/rhythms/baseline-inclusion", {id: record.id, include_in_baseline: next});
+    record.include_in_baseline = next;
+    syncBaselineControl();
+    status.textContent = next ? "已将本轮纳入个人基线。" : "已将本轮移出个人基线，原始数据仍保留。";
+  } catch (error) {report(error, status);}
+};
+
+for (const button of document.querySelectorAll<HTMLButtonElement>("[data-pace-feel]")) {
+  button.onclick = async () => {
+    if (!record.take) return;
+    const feel = button.dataset.paceFeel as "slow" | "just_right" | "fast";
+    const status = element("baseline-control-status");
+    try {
+      await request("/api/takes/assessment", {id: record.take.id, pace_feel: feel});
+      record.take.assessment = {...(record.take.assessment ?? {effort: null, comfort: null, difficulty: null}), pace_feel: feel};
+      syncBaselineControl();
+      status.textContent = "已记录本次节奏反馈。";
+    } catch (error) {report(error, status);}
+  };
+}
+
 form.onsubmit = async event => {
   event.preventDefault();
   if (!record.take) return;
