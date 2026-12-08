@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from math import ceil
 
 from .guidance import PARAMETERS as FIT, center_spread
+from .smart_guidance import SmartGuidanceController, UserResponseTracker
 from .song import pitched_beat
 
 
@@ -301,9 +302,14 @@ class ProgressiveGuide(ContinuousGuide):
     lead_s = .28
     settling_bpm_per_bar = 4.
 
-    def __init__(self, *, prior_median=None, **options):
+    def __init__(self, *, prior_median=None, intensity="match", **options):
         super().__init__(**options)
         self.prior_median = prior_median
+        self.intensity = intensity if intensity in ("follow", "match", "push") else "match"
+        self.response_tracker = UserResponseTracker()
+        self.smart_controller = SmartGuidanceController(intensity=self.intensity, prior_bpm=prior_median)
+        self.arrangement_mode = "normal"
+        self.last_response = None
         self.stage = "listening"
         self.settled_bars = 0
         self.guiding_since = float("inf")
@@ -324,12 +330,19 @@ class ProgressiveGuide(ContinuousGuide):
 
     def observe(self, event, now, *, eligible=True):
         result = super().observe(event, now, eligible=eligible)
+        if result["eligible"]:
+            self.response_tracker.add_action(event["estimated_s"])
         if self.initial is not None and self.stage == "listening":
             self.phase(now, "settling", "cadence_fit")
         if self.stage == "break_hold" and result["valid_interval"] and len(self.recent) >= 3:
             self.guiding_since = now
             self.phase(now, "guiding", "motion_returned")
         return result
+
+    def commit(self, now, gyro, brightness):
+        beat, missed = super().commit(now, gyro, brightness)
+        self.response_tracker.add_beat(beat["target_s"], beat["drum_bpm"])
+        return beat, missed
 
     def break_motion(self, now, reason):
         super().break_motion(now, reason)
@@ -372,7 +385,54 @@ class ProgressiveGuide(ContinuousGuide):
             while self.intervals and self.intervals[0][1] <= start:
                 self.intervals.popleft()
             return
-        super().finish_phrase(now, start, end, reference, number)
+        if self.intensity in ("follow", "match"):
+            spans = [(a, b, min(b, end) - max(a, start)) for a, b in self.intervals if a < end and b > start]
+            period, spread = center_spread([b - a for a, b, _ in spans])
+            coverage = min(1., sum(overlap for _, _, overlap in spans) / (end - start))
+            bpm = 60 / period if period else None
+            consistent = (sum(abs((b - a) / period - 1) <= .12 for a, b, _ in spans) / len(spans)
+                          if period else 0.)
+            qualified = (coverage >= self.p.coverage and period is not None
+                         and spread <= period * self.p.stable_spread and consistent >= self.p.consistent_intervals)
+            raw_metrics = self.response_tracker.measure_phrase(start, end, observed_bpm=bpm)
+            decision = self.smart_controller.evaluate(raw_metrics, music_bpm=self.bpm, qualified=qualified)
+            self.last_response = decision["metrics"].to_dict()
+            self.arrangement_mode = decision["arrangement_mode"]
+            self.decision(now, "smart_response", axis="response", action=decision["action"],
+                          target_bpm=decision["target_bpm"], arrangement=self.arrangement_mode, **self.last_response)
+            super().finish_phrase(now, start, end, reference, number)
+            return
+        while self.intervals and self.intervals[0][1] <= start:
+            self.intervals.popleft()
+        spans = [(a, b, min(b, end) - max(a, start)) for a, b in self.intervals if a < end and b > start]
+        period, spread = center_spread([b - a for a, b, _ in spans])
+        coverage = min(1., sum(overlap for _, _, overlap in spans) / (end - start))
+        bpm = 60 / period if period else None
+        consistent = (sum(abs((b - a) / period - 1) <= .12 for a, b, _ in spans) / len(spans)
+                      if period else 0.)
+        qualified = (coverage >= self.p.coverage and period is not None
+                     and spread <= period * self.p.stable_spread and consistent >= self.p.consistent_intervals)
+        raw_metrics = self.response_tracker.measure_phrase(start, end, observed_bpm=bpm)
+        decision = self.smart_controller.evaluate(raw_metrics, music_bpm=self.bpm, qualified=qualified)
+        self.last_response = decision["metrics"].to_dict()
+        self.arrangement_mode = decision["arrangement_mode"]
+        self.decision(now, "smart_response", axis="response", action=decision["action"],
+                      target_bpm=decision["target_bpm"], arrangement=self.arrangement_mode, **self.last_response)
+        action = decision["action"]
+        target = decision["target_bpm"]
+        if not self.adaptive or self.activity != "moving" or start < self.last_break:
+            self.interrupt_ramp(now)
+            return
+        if action == "probe_up" and target is not None and abs(target / self.bpm - 1) > .003:
+            self.goal = target
+            self.direction = 1
+            self.ramp_started = False
+        elif action in ("yield", "resync_follow") and target is not None and abs(target / self.bpm - 1) > self.p.exit_difference:
+            self.goal = target
+            self.direction = -1 if target < self.bpm else 1
+            self.ramp_started = False
+        elif action in ("hold", "maintain"):
+            self.interrupt_ramp(now)
 
     def arrange(self, beat, notes, music):
         """Add percussion, then bass, harmony and melody across the first four bars."""
@@ -380,7 +440,13 @@ class ProgressiveGuide(ContinuousGuide):
         voices = ((), ("bass",), ("bass", "harmony"), ("bass", "harmony", "melody"))[layer]
         drums = notes if layer >= 2 else notes[:1] + [
             note for note in notes[1:] if layer and note["track"] == "hat" and not note.get("offset_beats")]
-        if self.support_pulse:
+        brightness = beat.get("brightness", .5)
+        if self.arrangement_mode == "minimal":
+            drums = notes[:1]
+            voices = ()
+        elif self.support_pulse or self.arrangement_mode == "support":
             drums = [{**drums[0], "velocity": min(1., drums[0]["velocity"] + .10)}, *drums[1:]]
-        return {**beat, "notes": drums, "music": {**music, "notes": [
+        elif self.arrangement_mode == "push":
+            brightness = min(1., brightness + .12)
+        return {**beat, "brightness": brightness, "notes": drums, "music": {**music, "notes": [
             note for note in music["notes"] if note["track"] in voices]}}

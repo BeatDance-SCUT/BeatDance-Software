@@ -1,0 +1,72 @@
+[
+  {
+    "persona": "EasySync",
+    "intensity": "push",
+    "final_music_bpm": 174.67,
+    "final_user_bpm": 174.67,
+    "final_arrangement": "normal",
+    "quadrants": [
+      "synced_easy",
+      "fatigued_yield",
+      "synced_easy",
+      "synced_easy",
+      "fatigued_yield",
+      "synced_easy",
+      "fatigued_yield",
+      "synced_easy"
+    ],
+    "mean_lock_r": 0.995
+  },
+  {
+    "persona": "Strained",
+    "intensity": "push",
+    "final_music_bpm": 164.16,
+    "final_user_bpm": 164.16,
+    "final_arrangement": "support",
+    "quadrants": [
+      "synced_easy",
+      "strained_hold",
+      "strained_hold",
+      "strained_hold",
+      "strained_hold",
+      "strained_hold",
+      "strained_hold"
+    ],
+    "mean_lock_r": 0.905
+  },
+  {
+    "persona": "LateFatigue",
+    "intensity": "match",
+    "final_music_bpm": 150.0,
+    "final_user_bpm": 152.0,
+    "final_arrangement": "support",
+    "quadrants": [
+      "synced_easy",
+      "fatigued_yield",
+      "desynced_follow",
+      "desynced_follow",
+      "desynced_follow",
+      "strained_hold",
+      "strained_hold"
+    ],
+    "mean_lock_r": 0.585
+  },
+  {
+    "persona": "Desynced",
+    "intensity": "push",
+    "final_music_bpm": 139.53,
+    "final_user_bpm": 134.0,
+    "final_arrangement": "support",
+    "quadrants": [
+      "synced_easy",
+      "fatigued_yield",
+      "desynced_follow",
+      "desynced_follow",
+      "desynced_follow",
+      "desynced_follow",
+      "desynced_follow",
+      "strained_hold"
+    ],
+    "mean_lock_r": 0.447
+  }
+]
