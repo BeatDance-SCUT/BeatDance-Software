@@ -1,12 +1,12 @@
-# 400 米跑步 FPCA + GRU（主模型）
+# 400 米跑步 FPCA + GRU 研究模型
 
 > **相关文档**：[个人运动节律基线总文档](../../docs/PERSONAL_RHYTHM.md) · [400 米开发数据集](../../data/running_400m/README.md) · [对照实验与 LOPO 评估报告](../../results/running_400m_baseline_study/REPORT.md)
 
-FPCA 在开跑前生成前 90 秒的个人步频基线，GRU 每次使用已确认的步频窗口修正后续最多 30 秒的预测（时间分辨率 5 秒）。对于新用户的前 1–2 轮冷启动，建议先由人群/固定基线过渡，满 2 轮个人历史后启用本主模型。
+FPCA 在开跑前生成前 90 秒的个人步频基线，GRU 每次使用已确认的步频窗口修正后续最多 30 秒的预测（时间分辨率 5 秒）。这些权重用于 400 米研究回放和 Studio 预设的人群参考预测。Studio 的个体现场引导由个人历史和近期现场观测支撑。
 
 ## 加载和回放
 
-在仓库根目录用可导入 PyTorch 的 Python 环境运行：
+从仓库根目录执行，冻结权重回放使用 NumPy。
 
 ~~~powershell
 .\.venv\Scripts\python.exe -m scripts.replay_running_fpca_gru --round-id 400m-P01-07 --at 30
@@ -27,10 +27,12 @@ FPCA 在开跑前生成前 90 秒的个人步频基线，GRU 每次使用已确�
 
 表中为训练脚本使用 90 秒内全部可评分发布记录得到的留出 MAE，单位为步/分。统一对照研究在 5、10、15、20、25、30 秒各取一次发布，逐时距结果见[对照研究报告](../../results/running_400m_baseline_study/REPORT.md)。训练配置、验证成绩和留出结果见 `training_config.json`、`gru_initialization.csv` 和 `holdout_online_by_round.csv`。
 
-`fpca.json` 与 `gru.json` 是已选模型，`history/` 提供预测前可用的 24 轮历史。`inference_example.json` 与上述回放的 JSON 一致。完整的 32 轮记录见[数据集](../../data/running_400m/README.md)。
+`fpca.json` 与 `gru.json` 是已选模型，`history/` 提供预测前可用的 24 轮历史。`inference_example.json` 保存该轮的参考输出。当前 NumPy 回放与示例的六步预测最大差约 `4.45e-7` 步/分。完整的 32 轮记录见[数据集](../../data/running_400m/README.md)。
 
 ## 训练复现
 
+训练需要 PyTorch。命令将重新训练的权重写入独立目录。
+
 ~~~powershell
-.\.venv\Scripts\python.exe -m scripts.train_running_fpca_gru data/running_400m/rhythm_archive models/running_400m_fpca_gru --fit-before 2026-12-05T00:00:00+00:00 --test-from 2026-12-07T00:00:00+00:00 --cold-start-rounds 400m-P01-01 400m-P01-02 400m-P02-01
+.\.venv\Scripts\python.exe -m scripts.train_running_fpca_gru data/running_400m/rhythm_archive .tmp/running_400m_fpca_gru --fit-before 2026-12-05T00:00:00+00:00 --test-from 2026-12-07T00:00:00+00:00 --cold-start-rounds 400m-P01-01 400m-P01-02 400m-P02-01
 ~~~

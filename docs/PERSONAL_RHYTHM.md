@@ -1,25 +1,20 @@
-# 个人运动节律基线算法（FPCA + GRU）
+# 个人运动节律基线与在线预测
 
-本文档是个人运动节律基线模块的总入口，涵盖算法架构、400 米跑步主模型结果、采集与时钟归档规范、代码索引及复现步骤。
+运动前冻结本轮参考曲线，运动中用截至发布时已确认的动作预测接下来一段。历史轮次须在本轮开始前结束。迟到的动作可以进入后续计算，已发布的预测保留当时的输入和结果。
 
-> **相关文档**：[400 米开发数据集](../data/running_400m/README.md) · [FPCA + GRU 主模型说明](../models/running_400m_fpca_gru/README.md) · [对照实验与 LOPO 评估报告](../results/running_400m_baseline_study/REPORT.md)
+## 一、工作台、Studio 与 400 米研究
 
-## 一、算法方案与定位
+| 场景 | 运动前 | 运动中 |
+| --- | --- | --- |
+| Streamlit 工作台 | 填写参与者和计划长度后，以可比历史生成五节点基线。个人历史少时可用条件匹配的人群先验。 | 用最近三点有效残差修正短期预测。 |
+| Studio | 固定目标下冻结同账号的相近长度历史趋势，优先匹配佩戴条件。复盘与画像也可按有效运动进度对照可比历史。 | 连续引导使用个人历史和最近三次现场节律观测。400 米预设另提供随仓 FPCA + GRU 的人群参考预测。 |
+| 400 米离线研究 | 用 FPCA 根据已有轮次生成起跑后前 90 秒的基线。 | 训练好的多步 GRU 用已确认的步频窗修正后续预测，5 秒一窗，最多向后 30 秒。 |
 
-系统采用**“赛前个人基线 + 赛中在线短期修正”**的两层架构，**选定 `FPCA + GRU` 作为主模型**；其余方法用于留出对照与冷启动过渡。
+冷启动时，工作台按运动、计划长度和反馈条件匹配历史。无适用历史时先采集首轮。Studio 按当前账号的可用记录生成个人趋势，随仓 400 米人群参考使用独立的预测口径。
 
-| 层级 | 主模型方案 | 对照 / 过渡方案 | 作用 |
-| --- | --- | --- | --- |
-| 第一层：赛前固定基线 | **FPCA（函数型主成分）** | `nodes`（五节点）、`point-median`、`mean`、`median` | 开跑/起跳前生成整轮步频/跳频参考曲线，写入 `rhythm_baseline.json` |
-| 第二层：赛中在线修正 | **因果多步 GRU** | `recent-3`（最近三点残差）、`EWMA-decay`、`current-frequency` | 根据已确认的观测前缀修正未来短期预测（跑步 5 秒一窗，最多预测后续 30 秒） |
+[Studio 个人基线与渐进引导验收](iterations/Studio个人基线与渐进引导验收.md) · [400 米开发数据](../data/running_400m/README.md) · [冻结模型与回放](../models/running_400m_fpca_gru/README.md) · [对照与 LOPO 评估](../results/running_400m_baseline_study/REPORT.md)
 
-- **严格因果约束**：赛前基线只能使用当前轮次开始前已结束的历史轮次；赛中预测只使用发布时刻之前已确认的事件与缺口，迟到事件不影响已发布的历史预测。
-- **冷启动策略**：
-  - 无个人历史（0 轮）：优先提示采集首轮，或使用同运动、同计划、同鼓点条件的人群历史先验；
-  - 仅有 1 轮个人历史：与人群先验收缩融合（默认 `shrinkage = 0.5`），建议先用固定基线或轻量修正过渡；
-  - 满 2 轮及以上个人历史：启用 **`FPCA + GRU` 主模型**，跨日与跨人表现最稳。
-
-## 二、400 米跑步开发集主模型结果
+## 二、400 米跑步开发集结果
 
 基于 4 名参与者（P01–P04）、每人 8 轮共 32 轮跨日 400 米跑步数据（`2026-12-01` 至 `2026-12-08` UTC，分析起跑后 90 秒、5 秒窗）：12 月 1–4 日拟合（16 轮）、12 月 5–6 日验证选参（8 轮）、12 月 7–8 日留出测试（8 轮），模型于 `2026-12-07T00:00:00+00:00` 冻结。
 
@@ -69,7 +64,8 @@
 | `beatdance/rhythm_baseline.py` | 历史因果过滤、五节点基线（`nodes`）与 `mean`/`median`/`point-median` 对照、`start_round` 入口 |
 | `beatdance/rhythm_fpca.py` | 按人均衡 FPCA 基底拟合、Ridge 跨轮系数预测与 `FunctionalBaseline` 序列化 |
 | `beatdance/rhythm_online.py` | 公共因果发布点提取、多步残差 GRU 训练/推理与 `GRUForecast` 序列化 |
-| `beatdance/rhythm_capture.py` | 采集期实时基线/预测接入与 `rhythm_baseline.json` / `rhythm_round.json` 读写 |
+| `beatdance/rhythm_capture.py` | 工作台实时基线和预测接入，读写 `rhythm_baseline.json`、`rhythm_round.json` |
+| `beatdance/studio/live_rhythm.py`、`trend_baseline.py` | Studio 现场节律观测、个人历史趋势、固定目标归档和 400 米研究参考 |
 | `scripts/train_running_fpca_gru.py` | 400 米跑步 `FPCA + GRU` 主模型训练与冻结入口 |
 | `scripts/replay_running_fpca_gru.py` | 加载已冻结 `fpca.json`、`gru.json` 和 `history/` 进行因果回放 |
 | `scripts/evaluate_running_400m_controls.py` | 8 轮统一留出对照、分步长（5s–30s）评估与 4 折 LOPO 冷启动评估 |
@@ -81,7 +77,7 @@
 
 ## 五、环境与复现命令
 
-在仓库根目录执行。运行 GRU 训练、回放与完整对照需要 `.venv` 中安装 PyTorch（CPU 版即可）：
+在仓库根目录执行。随仓 GRU 权重可用 NumPy 运行，包括 Studio 预设和命令行回放。训练 GRU 或重算四折留人评估时需在相同环境安装 PyTorch，CPU 版即可。
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cpu
@@ -90,8 +86,8 @@
 ### 1. 主模型训练与回放（400 米开发集）
 
 ```powershell
-# 训练并冻结 FPCA + GRU 主模型
-.\.venv\Scripts\python.exe -m scripts.train_running_fpca_gru data/running_400m/rhythm_archive models/running_400m_fpca_gru --fit-before 2026-12-05T00:00:00+00:00 --test-from 2026-12-07T00:00:00+00:00 --cold-start-rounds 400m-P01-01 400m-P01-02 400m-P02-01
+# 在独立目录训练并冻结 FPCA + GRU
+.\.venv\Scripts\python.exe -m scripts.train_running_fpca_gru data/running_400m/rhythm_archive .tmp/running_400m_fpca_gru --fit-before 2026-12-05T00:00:00+00:00 --test-from 2026-12-07T00:00:00+00:00 --cold-start-rounds 400m-P01-01 400m-P01-02 400m-P02-01
 
 # 使用冻结模型和历史回放 400m-P01-07 在第 30 秒发布的预测
 .\.venv\Scripts\python.exe -m scripts.replay_running_fpca_gru --round-id 400m-P01-07 --at 30
@@ -102,8 +98,8 @@ API 调用方式：先通过 `FunctionalBaseline.load`、`GRUForecast.load` 和 
 ### 2. 对照实验、合成评估、原始回放与单元测试
 
 ```powershell
-# 生成 8 轮同切分对照、分步长对照与 4 折 LOPO 全部 CSV
-.\.venv\Scripts\python.exe -m scripts.evaluate_running_400m_controls
+# 复现留出对照和四折 LOPO，将 CSV 写入临时目录
+.\.venv\Scripts\python.exe -m scripts.evaluate_running_400m_controls --output .tmp/running_400m_controls
 
 # 个人节律核心单元测试
 .\.venv\Scripts\python.exe -m unittest tests.test_personal_rhythm -v
@@ -118,6 +114,6 @@ API 调用方式：先通过 `FunctionalBaseline.load`、`GRUForecast.load` 和 
 
 ## 六、已知边界与后续扩展
 
-1. **新用户前 1–2 轮冷启动**：4 折 LOPO 表明 `FPCA + GRU` 在用户拥有 2 轮及以上历史时表现最稳；0–1 轮历史下样本极少，GRU 多步预测容易过冲，工程落地时建议先以人群基线/固定 FPCA 过渡，第 3 轮起切入 `FPCA + GRU`。
-2. **远端步长保守性**：在起跑前 30 秒发布预测时，`FPCA + GRU` 在近端 5–10 秒优势明显，20–30 秒外推误差略高于纯固定 FPCA，属小样本训练（15 轮）下的正常表现。
-3. **数据与阈值扩展**：当前实测闭环基于 4 人 × 8 轮的 400 米跑步前 90 秒；跳绳的多轮跨日实采、更长距离跑步（如 800m / 360s 疲劳段）以及跑步 3 秒覆盖阈值与跳绳 1.5 秒中断阈值的独立录像校准，留待后续数据扩充时持续验证。
+1. **新用户冷启动。** 四折留人评估中，FPCA + GRU 在 0、1、2+ 轮个人历史时分别可评分 0/4、2/4、23/24 轮。2+ 轮组的六时距平均 MAE 在表列方法中最低，下一窗 MAE 则由其他对照取得。这些分组用于解释开发集结果。
+2. **不同预测时距。** 在起跑后 5–30 秒的公共发布点上，FPCA + GRU 的下一窗 MAE 为 1.831 步/分，固定 FPCA 为 2.050。六时距平均 MAE 分别为 2.000 和 1.944 步/分。
+3. **数据范围。** 现有 400 米结果来自 4 人各 8 轮的前 90 秒数据。跨日跳绳、更长距离跑步、测量阈值的独立录像校准以及实物引导效果仍待验证。

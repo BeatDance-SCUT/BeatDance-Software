@@ -2,12 +2,12 @@
 
 | 位置 | 用途 | Git 管理 |
 | --- | --- | --- |
-| `examples/analysis_result.csv` | 原项目的模拟分析示例，供默认仪表盘展示 | 跟踪 |
-| `recordings/日期/批次/imu_raw.csv` | 一次采集的原始六轴样本 | 忽略，需单独备份 |
-| `recordings/日期/批次/session.json` | 参与者、动作标签、备注、单位和质量统计 | 忽略，需单独备份 |
-| `recordings/日期/批次/analysis_*.csv` | 可重新生成的派生分析 | 忽略，按需备份 |
-| `annotations/`、`datasets/` | 人工标注版本与固定数据快照 | 忽略，需单独备份 |
+| `examples/` | 可复现的分析和合成采集示例 | 已跟踪 |
+| `recordings/日期/批次/imu_raw.csv` | 一次采集的原始六轴样本 | 已跟踪部分批次，新批次可被 Git 看到 |
+| `recordings/日期/批次/session.json` | 参与者、动作标签、备注、单位和质量统计 | 同一批次与原始样本一起管理 |
+| `recordings/日期/批次/analysis_*.csv`、`running_events.csv` | 可由原始样本重新生成的派生分析 | 按批次选择备份和提交 |
+| `annotations/`、`datasets/` | 工作台人工标注版本与固定数据快照 | 目录被 Git 忽略，需单独备份 |
+| `studio/` | Studio 默认的本机账户、普通账户数据和作品工作区 | 目录被 Git 忽略，使用 Studio 备份 |
+| `running_400m/` | 400 米跑步开发数据与节律研究归档 | 已跟踪 |
 
-采集批次由程序自动创建，不把模拟示例、测试数据和真实采集混放。`recordings/.gitkeep` 仅保留空目录结构。
-
-机器学习以原始 CSV 和批次元信息作为底稿。完整字段、单位、标签和切分建议见 [数据格式](../docs/DATA_FORMAT.md)。
+每次采集由软件创建独立批次。数据复核和模型复现以原始 CSV、批次信息及对应标注为准。分享或提交前按用途挑选数据，并单独备份原始录制。字段、单位和切分口径见 [数据格式](../docs/DATA_FORMAT.md) · [400 米开发数据](running_400m/README.md)。

@@ -8,7 +8,7 @@
 .\.venv\Scripts\python -m streamlit run infra_app.py
 ```
 
-`infra_app.py` 是唯一正式入口，旧 `app.py` 已移除。采集统一在“采集”页进行；多个工作台会话或硬件诊断绘图工具不可同时占用同一 UDP 端口。工作台仅供单机本地开发；未提供账号、远程服务或多人编辑机制。
+`infra_app.py` 启动本机 Streamlit 工作台，实验采集从“采集”页进入。工作台、Studio 和硬件诊断工具应避免同时监听同一 UDP 端口。Studio 的运动、账号和音乐功能见 [本机使用与验收](iterations/Studio本机开发与验收.md)。
 
 无需硬件的演示步骤：
 
