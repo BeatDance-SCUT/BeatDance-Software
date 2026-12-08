@@ -82,7 +82,7 @@ _EPSILON = 1e-9
 _HOP = round(ANALYSIS_STEP / SAMPLE_STEP)
 _HISTORY = 2 * round(WINDOW_RADIUS / SAMPLE_STEP) + 1
 _MOTION = 2 * round(0.20 / SAMPLE_STEP) + 1
-_MIN_EVENT_SPACING = 0.8 * MIN_PERIOD
+MIN_EVENT_SPACING = 0.8 * MIN_PERIOD
 
 
 @dataclass(frozen=True)
@@ -157,7 +157,7 @@ class WaveformCounter:
         phase, event = _phase_crossing(time, phase, period, self._phase)
         self._phase = time, phase, period
         if event is not None and self._first_tick * SAMPLE_STEP <= event <= time and (
-                self._last_event is None or event - self._last_event >= _MIN_EVENT_SPACING):
+                self._last_event is None or event - self._last_event >= MIN_EVENT_SPACING):
             self._last_event = event
             return WaveformHop(self.span, time, available, period, correlation, motion, float(event))
         return WaveformHop(self.span, time, available, period, correlation, motion, None)

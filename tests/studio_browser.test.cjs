@@ -177,6 +177,15 @@ test("Studio movement workspace: private navigation, device flow, review, and mu
     await bindWrist(page);
     await page.locator("#sound-options > summary").click();
     await page.locator("#rope-mode").selectOption("motion");
+    assert.equal(await page.locator("#jump-open").getAttribute("aria-pressed"), "true");
+    await page.locator("#jump-planned").click();
+    await page.locator("#jump-count-presets").getByRole("button", {name: "500 跳"}).click();
+    assert.equal(await page.locator("#jump-count").inputValue(), "500");
+    await page.locator("#jump-time-presets").getByRole("button", {name: "2 分钟"}).click();
+    assert.equal(await page.locator("#jump-count").inputValue(), "300");
+    await page.locator("#jump-duration").fill("90");
+    assert.equal(await page.locator("#jump-count").inputValue(), "225");
+    await page.locator("#jump-count").fill("230");
     const other = await context.newPage();
     errors(other);
     await other.goto(base + "/live");
@@ -209,6 +218,8 @@ test("Studio movement workspace: private navigation, device flow, review, and mu
     await waitText(page, "#review-pairing", "本次未记录引导数据");
     const savedTake = new URL(page.url()).searchParams.get("id");
     const log = await (await context.request.get(base + "/api/takes/" + savedTake)).json();
+    assert.deepEqual(log.snapshot.jump_target, {mode: "planned", plan_known: true, jump_count: 230, duration_s: 90,
+      estimated_jump_count: 225, count_override: true});
     const scheduled = log.receipts.filter(receipt => receipt.kind === "scheduled");
     assert.ok(scheduled.length >= 2, JSON.stringify(log.receipts));
     assert.ok(log.events.some(event => event.kind === "mark"));
@@ -491,7 +502,8 @@ test("Studio movement workspace: private navigation, device flow, review, and mu
         await waitText(secondPage, "#start-take", "启用声音并开始");
         await secondPage.locator("#sound-options > summary").click();
         await secondPage.locator("#rope-mode").selectOption("motion");
-        await secondPage.getByRole("button", {name: "400 米（约 100 秒）"}).click();
+        await secondPage.getByRole("button", {name: "定目标跑"}).click();
+        await secondPage.getByRole("button", {name: "400 米", exact: true}).click();
         await secondPage.locator("#start-take:visible:not(:disabled)").press("Enter");
       }
       await secondPage.locator("#active-motion").waitFor({state: "visible"});
@@ -510,7 +522,8 @@ test("Studio movement workspace: private navigation, device flow, review, and mu
       const run = await (await secondAccount.request.get(base + "/api/takes/" + runId)).json();
       assert.ok(run.receipts.some(receipt => receipt.kind === "scheduled"));
       assert.equal(run.snapshot.guidance_version, i ? undefined : "run-guide-v1");
-      assert.equal(run.snapshot.rhythm_target, i ? "400m" : "free");
+      assert.equal(run.snapshot.rhythm_target, i ? "planned" : "free");
+      assert.equal(run.snapshot.running_target.plan_known, Boolean(i));
       runs.push(runId);
     }
     await secondPage.locator("#review-compare").click();
@@ -608,17 +621,30 @@ test("Studio progressive running and effective-progress review", {skip: !base, t
     await page.locator("#port").fill(String(source.port));
     await page.locator("#listen").click();
     await page.locator("#claim").click();
-    await page.getByRole("button", {name: "400 米（约 100 秒）"}).click();
+    assert.equal(await page.getByRole("button", {name: "自由跑（不设终点）"}).getAttribute("aria-pressed"), "true");
+    assert.ok(await page.locator("#running-plan").isHidden());
+    await page.getByRole("button", {name: "定目标跑"}).click();
+    await page.getByRole("button", {name: "20 分钟", exact: true}).click();
+    assert.equal(await page.locator("#run-minutes").inputValue(), "20");
+    await page.getByRole("button", {name: "400 米", exact: true}).click();
+    await page.locator("#run-estimate").waitFor({state: "visible"});
+    await page.locator("#run-minutes").fill("11");
+    await page.locator("#run-seconds").fill("5");
     await page.locator("#start-take:visible:not(:disabled)").click();
     await visibleText(page, "#live-rhythm-cue", "柔性磨合");
     await page.locator(".activity-options summary").click();
     const [stage] = await Promise.all([page.waitForEvent("popup"), page.locator("#project").click()]);
     await visibleText(stage, "#stage-rhythm-cue", "稳定引导");
+    const waitForForecast = () => page.waitForFunction(
+      () => document.querySelector("#rhythm-detail")?.textContent.includes("今日偏移"),
+      undefined, {timeout: 18_000});
+    await waitForForecast();
     source.streaming(false);
     await visibleText(stage, "#stage-rhythm-cue", "停顿保拍");
     await delay(8100);
     source.streaming(true);
     await visibleText(stage, "#stage-rhythm-cue", "稳定引导");
+    await waitForForecast();
     const audioTimes = await page.evaluate(() => window.studioAudioTimes);
     await page.locator("#end-take").click();
     await page.waitForURL(/\/review\?id=/);
@@ -626,7 +652,9 @@ test("Studio progressive running and effective-progress review", {skip: !base, t
     const key = new URL(page.url()).searchParams.get("id");
     const take = await (await context.request.get(base + "/api/takes/" + key)).json();
     assert.equal(take.snapshot.guidance_version, "run-guide-v1");
-    assert.equal(take.snapshot.rhythm_target, "400m");
+    assert.equal(take.snapshot.rhythm_target, "planned");
+    assert.equal(take.snapshot.running_target.distance_m, 400);
+    assert.equal(take.snapshot.running_target.duration_s, 665);
     const detail = await (await context.request.get(base + "/api/records/" + key)).json();
     const guide = detail.take.guide;
     const gap = guide.spans.find(span => span.state === "signal_gap");

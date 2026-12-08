@@ -23,6 +23,7 @@ from websockets.http11 import Request
 from websockets.protocol import OPEN
 from websockets.server import ServerProtocol
 
+from ..imu_udp import utc_now
 from ..paths import PROJECT_ROOT
 from .accounts import ADMIN, SESSION_SECONDS, Accounts, digest
 from .guidance_review import take_review
@@ -35,7 +36,7 @@ from .materials import DEFAULT_ALGORITHM, DEMOS, Materials
 from .midi import midi_bytes
 from .personal import restore_personal
 from .profiles import PRESETS, Profiles
-from .records import Records, records_csv
+from .records import MAX_RHYTHM_IMPORT_BYTES, Records, records_csv
 from .sport import sport_id, work_sport
 from .works import MAX_PACKAGE, Works, active_beats, mix_content
 
@@ -244,6 +245,10 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self.send_json({"server_mono": monotonic()})
             elif url.path == "/api/live/readiness":
                 self.send_json(self.live_readiness())
+            elif url.path == "/api/live/running-targets":
+                self.send_json(self.space.records.running_target_estimates(utc_now()))
+            elif url.path == "/api/live/jump-targets":
+                self.send_json(self.space.records.jump_target_estimates(utc_now()))
             elif url.path == "/api/profiles":
                 profile = params.get("id", [None])[0]
                 history = self.space.profiles.history(identity(profile)) if profile else []
@@ -304,7 +309,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             return self.upload_backup()
         if path.startswith("/api/wav/"):
             return self.upload_wav(path)
-        limit = MAX_PACKAGE if path in {"/api/works/import", "/api/rhythms/import"} else 32_768
+        limit = {"/api/works/import": MAX_PACKAGE, "/api/rhythms/import": MAX_RHYTHM_IMPORT_BYTES}.get(path, 32_768)
         size = int(self.headers.get("Content-Length", 0))
         if not 0 < size <= limit or self.headers.get_content_type() != "application/json":
             raise ValueError("请求大小或格式无效。")

@@ -1,11 +1,13 @@
 """One record per motion source, with versioned summaries independent of music."""
 
 from base64 import b64decode
+from bisect import bisect_right
 from collections import defaultdict
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from hashlib import file_digest, sha256
 from io import BytesIO, StringIO
-from itertools import pairwise
+from itertools import groupby, pairwise
 import csv
 import json
 from statistics import median, quantiles
@@ -15,21 +17,32 @@ import numpy as np
 
 from ..counting import AXES
 from ..imu_udp import utc_now
+from ..motion_bounds import MotionBoundsTracker, compute_motion_bounds
+from ..personal_rhythm import Action, ActiveRound, Baseline, JUMP_UNIT, RoundPlan, RoundRecord, WINDOW_S, measure, utc_time
 from ..recordings import load_raw_csv
+from ..rhythm_capture import ROUND_FILE, read_round
+from ..rhythm_online import JumpEWMA
+from ..running_distance import DistanceCalibration, RunningDistanceEstimator, distance_in_bounds
 from ..running_rhythm import RunningRhythmCounter
 from ..running_steps import MAX_GAP_SECONDS, MAX_STEP_PERIOD, MIN_STEP_PERIOD
 from ..waveform import MAX_PERIOD, MIN_PERIOD
 from .journal import encode
+from .jump_rope import JUMP_DEFAULT_CRUISE, TIME_PRESETS, estimate_jump_count, resolve_jump_target
 from .rhythm import MAX_DURATION, RhythmReplay, samples_from_frame
+from .running import DEFAULT_PACE_S_PER_M, RUN_DISTANCE_PRESETS, estimate_running_duration
 from .profiles import short_text
 from .sport import SPORTS, legacy_sport, sport_id
-from .trend_baseline import eligible, trend_baseline
+from .trend_baseline import eligible, jump_prior, length_of, running_plan, running_prior, studio_jump_plan, trend_baseline
 
-METRIC_VERSION = 1
+METRIC_VERSION = 4
+MAX_RHYTHM_IMPORT_BYTES = 100_000_000
+MAX_IMPORT_SAMPLES = MAX_DURATION * 250
 PERIOD = {"jump-rope": (MIN_PERIOD, MAX_PERIOD), "running": (MIN_STEP_PERIOD, MAX_STEP_PERIOD)}
+BREAK_REASONS = {"pause": "pause", "motion_paused": "pause", "controller_disconnected": "pause",
+                 "gap": "signal_gap", "signal_gap": "signal_gap", "device_restart": "device_restart"}
 
 
-def summarize(sport, events, duration, breaks=()):
+def summarize(sport, events, duration, breaks=(), *, running_distance=None, motion_bounds=None):
     event = SPORTS[sport]["event"]
     low, high = PERIOD[sport]
     times = sorted({(at, span) for kind, at, span in events if kind == event and 0 <= at <= duration})
@@ -73,13 +86,40 @@ def summarize(sport, events, duration, breaks=()):
         last = b
     if duration > last:
         timeline.extend(gap_parts(last, duration, breaks))
+    if motion_bounds is None:
+        def updates():
+            span = None
+            changes = [(at, 0, reason) for at, reason in breaks if reason in BREAK_REASONS]
+            changes.extend((at, 1, event_span) for at, event_span in times)
+            for at, is_event, value in sorted(changes):
+                if is_event:
+                    reason = "signal_gap" if span is not None and span != value else None
+                    span = value
+                    yield at, ((at, "step" if sport == "running" else "jump"),), {"break_reason": reason}
+                else:
+                    span = None
+                    yield at, (), {"break_reason": BREAK_REASONS[value]}
+
+        motion_bounds = compute_motion_bounds(sport, updates(), duration)
+    if sport == "running" and running_distance is None:
+        boundaries = sorted(at for at, _ in breaks)
+        estimator = RunningDistanceEstimator(source="steps")
+        distance_steps = []
+        for at, span in times:
+            stride = estimator.push_step(at, segment=(span, bisect_right(boundaries, at)))
+            if stride is not None:
+                distance_steps.append((at, stride))
+        running_distance = estimator.snapshot(inactive="ended")
+        running_distance["active_distance_m"] = distance_in_bounds(distance_steps, motion_bounds)
     return {"duration": duration, "effective": effective, "coverage": coverage, "count": len(times),
             "frequency": 60 / typical if typical else None,
             "variation": 100 * median(abs(x - typical) for x in values) / typical if typical else None,
             "interval_count": len(values), "intervals": intervals, "timeline": timeline,
             "first": times[0][0] if times else 0, "last": times[-1][0] if times else 0,
             "runs": list(lengths.values()), "arm_count": sum(map(len, arm_times.values())),
-            "arm_frequency": 60 / median(arms) if arms else None}
+            "arm_frequency": 60 / median(arms) if arms else None,
+            "running_distance": running_distance if sport == "running" else None,
+            "motion_bounds": motion_bounds}
 
 
 def gap_parts(start, end, breaks):
@@ -95,16 +135,32 @@ def gap_parts(start, end, breaks):
         yield [start, end, cause]
 
 
-def source_events(frame, sport):
+def source_events(frame, sport, *, distance=None, bounds=None, distance_steps=None, jump_confirmations=None):
     if frame.empty:
         return [], 0, []
     samples = samples_from_frame(frame)
     if sport == "jump-rope":
-        replay = RhythmReplay()
+        replay = RhythmReplay(guard=bounds is not None, max_duration_s=None)
         for sample in samples:
+            before = len(replay.confirmations)
+            previous = replay.previous
+            if bounds is not None and previous is not None:
+                if sample.segment != previous.segment:
+                    bounds.break_motion(replay.now, "device_restart")
+                elif sample.device_s - previous.device_s > replay.max_gap + 1e-8:
+                    bounds.break_motion(replay.now, "signal_gap")
             replay.push(sample)
+            if bounds is not None:
+                bounds.update(replay.now, ((item["estimated_s"], item["source"])
+                                           for item in replay.confirmations[before:]), quiet_motion=replay.quiet_motion)
+        before = len(replay.confirmations)
         result = replay.finish()
+        if bounds is not None:
+            bounds.update(replay.now, ((item["estimated_s"], item["source"])
+                                       for item in replay.confirmations[before:]))
         events = [("jump", item["estimated_s"], item["span"]) for item in result["confirmations"]]
+        if jump_confirmations is not None:
+            jump_confirmations.extend(result["confirmations"])
         breaks = []
         for span in result["spans"][1:]:
             breaks.append((result["spans"][span["id"] - 1]["end_s"], "gap"))
@@ -117,19 +173,58 @@ def source_events(frame, sport):
         if previous is None or sample.segment != previous.segment or sample.device_s - previous.device_s > MAX_GAP_SECONDS:
             span += 1
             if previous is not None:
+                restarted = sample.segment != previous.segment
+                if bounds is not None:
+                    bounds.break_motion(now, "device_restart" if restarted else "signal_gap")
                 breaks.append((now, "gap"))
-                now += (sample.device_s - previous.device_s if sample.segment == previous.segment else MAX_GAP_SECONDS)
+                now += MAX_GAP_SECONDS if restarted else sample.device_s - previous.device_s
                 breaks.append((now, "uncertain"))
             offset = now - sample.device_s
         now = sample.device_s + offset
-        if now > MAX_DURATION:
-            raise ValueError("记录超过 10 分钟。")
         update = counter.push(sample.device_s, *sample.axes, segment=sample.segment)
+        if bounds is not None:
+            bounds.update(now, ((t + offset, "step") for t in update.steps), axes=sample.axes)
+        if distance is not None:
+            strides = distance.push_imu(sample.device_s, *sample.axes, sample.segment, confirmed_steps=update.steps)
+            if distance_steps is not None:
+                distance_steps.extend((t + offset, stride) for t, stride in strides)
         events.extend(("step", t + offset, span) for t in update.steps)
         events.extend(("arm", t + offset, span)
                       for t in update.arm_turns[len(update.arm_turns) - update.arm_cycles:])
         previous = sample
     return events, now, breaks
+
+
+def recorded_jump_round(plan, confirmations, bounds, duration, *, replay=False):
+    """Rebuild the bounded jump stream with its original confirmation availability."""
+    start, end = bounds["effective_start_s"], bounds["effective_end_s"]
+    if not bounds["baseline_eligible"] or start is None or end is None:
+        return None
+    elapsed = end - start
+    gaps = tuple((max(start, row["start_s"]) - start, min(end, row["end_s"]) - start)
+                 for row in bounds["pauses"] if row["start_s"] < end and row["end_s"] > start)
+    rows = [row for row in confirmations if start <= row["estimated_s"] <= end]
+    rows.sort(key=lambda row: row["estimated_s"])
+    actions = tuple(Action(i, row["estimated_s"] - start, max(row["available_s"], row["estimated_s"]) - start,
+                           row["span"], source=row["source"]) for i, row in enumerate(rows, 1))
+    baseline = Baseline(plan.coordinates, (JUMP_DEFAULT_CRUISE,) * len(plan.coordinates), JUMP_UNIT,
+                        "recorded", "recorded", plan.started_at)
+    ended_at = (utc_time(plan.started_at) + timedelta(seconds=duration)).isoformat()
+    if replay:
+        active = ActiveRound(plan, baseline, JumpEWMA())
+        remaining = iter(gaps)
+        gap = next(remaining, None)
+        for now, group in groupby(actions, key=lambda action: action.available_s):
+            batch = tuple(group)
+            visible_gap = None
+            while gap is not None and gap[1] <= batch[-1].event_s:
+                if visible_gap is not None:
+                    active.gaps.append(visible_gap)
+                visible_gap, gap = gap, next(remaining, None)
+            active.observe(now, batch, current_span=batch[-1].span, gap=visible_gap)
+        return active.finish_round(ended_at, end_reason="recorded", elapsed_s=elapsed)
+    return RoundRecord(plan, baseline, ended_at, elapsed, "recorded",
+                       measure(plan, actions, gaps, elapsed_s=elapsed), actions, gaps)
 
 
 class Records:
@@ -183,7 +278,7 @@ class Records:
         frame = load_raw_csv(BytesIO(data))
         if frame.empty:
             raise ValueError("只有表头，没有样本。")
-        if len(frame) > 600_000:
+        if len(frame) > MAX_IMPORT_SAMPLES:
             raise ValueError("记录样本过多。")
         if (not np.isfinite(frame[["segment", "time", *AXES]].to_numpy(dtype=float)).all()
                 or (frame[["segment", "time"]] < 0).any().any()
@@ -247,35 +342,93 @@ class Records:
                             (key, METRIC_VERSION)).fetchone()
         if result:
             return json.loads(result[0])
+        if not row["take_id"] and not row["capture"]:
+            # Some older records only retain the derived metrics.
+            legacy = db.execute("""SELECT payload FROM motion_summaries WHERE record_id=? AND version<?
+                                   ORDER BY version DESC LIMIT 1""", (key, METRIC_VERSION)).fetchone()
+            if legacy:
+                summary = json.loads(legacy[0])
+                summary.setdefault("running_distance", None)
+                summary.setdefault("motion_bounds", None)
+                db.execute("INSERT OR REPLACE INTO motion_summaries VALUES (?,?,?)",
+                           (key, METRIC_VERSION, encode(summary)))
+                return summary
         events, duration, breaks = [], 0, []
+        distance = motion_bounds = None
         if row["take_id"] and row["origin"] == "live":
             take = self.journal.take(row["take_id"])
             duration = take["duration"]
+            steps = []
+            updates = []
+            span = None
             for item in take["events"]:
                 if item["kind"] == "confirmation":
                     confirmation = item["confirmation"]
-                    kind = item.get("motion", "jump")
+                    kind = item.get("motion", confirmation.get("type", "jump"))
                     at = item.get("estimate_s", max(0, item["at_s"] - (
                         confirmation["available_s"] - confirmation["estimated_s"])))
                     events.append((kind, at, item["segment"]))
+                    if kind == SPORTS[sport]["event"]:
+                        available = item["at_s"]
+                        if span is not None and span != item["segment"]:
+                            updates.append((updates[-1][0], [], {"break_reason": "signal_gap"}))
+                        span = item["segment"]
+                        if not updates or updates[-1][0] != available or updates[-1][2]:
+                            updates.append((available, [], {}))
+                        updates[-1][1].append((min(at, available), confirmation.get("source", kind)))
+                    if sport == "running" and kind == "step":
+                        steps.append((at, confirmation, item["segment"]))
                 elif item["kind"] == "state":
                     if item["state"] == "ended":
                         duration = item["at_s"]
+                        distance = item.get("running_distance")
+                        motion_bounds = item.get("motion_bounds")
                     reason = item.get("reason")
                     state = ("pause" if item["state"] == "paused" else
                              "gap" if reason in {"device_restart", "signal_gap"} else "uncertain")
                     breaks.append((item["at_s"], state))
+                    if state in {"pause", "gap"}:
+                        updates.append((item["at_s"], [], {"break_reason": BREAK_REASONS.get(reason, state)}))
+                        span = None
                 elif item["kind"] == "guidance" and item["guidance"].get("axis") == "motion":
                     reason = item["guidance"]["reason"]
                     state = {"signal_gap": "gap", "device_restart": "gap", "motion_paused": "pause"}.get(reason, "uncertain")
                     breaks.append((item["at_s"], state))
+                    if reason in BREAK_REASONS:
+                        updates.append((item["at_s"], [], {"break_reason": BREAK_REASONS[reason]}))
+                        span = None
+            if motion_bounds is None:
+                motion_bounds = compute_motion_bounds(sport, updates, duration)
+            if sport == "running" and distance is None:
+                snapshot = take["snapshot"]
+                saved_calibration = snapshot.get("running_distance_calibration")
+                estimator = RunningDistanceEstimator(
+                    source="steps", height_m=snapshot.get("height_m"),
+                    calibration=DistanceCalibration.from_dict(saved_calibration) if saved_calibration is not None else None,
+                )
+                distance_steps = []
+                for at, confirmation, segment in steps:
+                    stride = estimator.push_step(confirmation["estimated_s"], available_s=confirmation["available_s"],
+                                                 segment=segment)
+                    if stride is not None:
+                        distance_steps.append((at, stride))
+                distance = estimator.snapshot(inactive="ended")
+                distance["active_distance_m"] = distance_in_bounds(distance_steps, motion_bounds)
         if not events and row["capture"] and row["origin"] != "live":
             try:
                 path = self.materials.store.capture_path(row["capture"]) / "imu_raw.csv"
-                events, duration, breaks = source_events(load_raw_csv(path), sport)
+                estimator = RunningDistanceEstimator() if sport == "running" else None
+                tracker = MotionBoundsTracker(sport)
+                distance_steps = []
+                events, duration, breaks = source_events(load_raw_csv(path), sport, distance=estimator, bounds=tracker,
+                                                         distance_steps=distance_steps)
+                motion_bounds = tracker.finish(duration)
+                if estimator is not None:
+                    distance = estimator.snapshot(inactive="ended")
+                    distance["active_distance_m"] = distance_in_bounds(distance_steps, motion_bounds)
             except (ValueError, OSError, ArithmeticError):
                 pass
-        summary = summarize(sport, events, duration, breaks)
+        summary = summarize(sport, events, duration, breaks, running_distance=distance, motion_bounds=motion_bounds)
         db.execute("INSERT OR REPLACE INTO motion_summaries VALUES (?,?,?)", (key, METRIC_VERSION, encode(summary)))
         return summary
 
@@ -378,27 +531,160 @@ class Records:
         for row in rows:
             yield row, self.summary(db, row)
 
-    def preexercise(self, sport, wear, cutoff, length, unit):
+    def running_pace(self, cutoff):
+        self.sync()
+        origin = utc_time(cutoff)
+        paces = []
+        with self.journal.connect() as db:
+            for row, summary in self.trend_history(db, "running", cutoff):
+                if utc_time(row["started"]) + timedelta(seconds=summary["duration"]) > origin:
+                    continue
+                distance = (summary.get("running_distance") or {}).get("active_distance_m")
+                active_s = length_of(summary, "effective_s")
+                if distance and distance >= 100 and eligible("running", summary):
+                    paces.append(active_s / distance)
+                if len(paces) == 10:
+                    break
+        return median(paces) if paces else DEFAULT_PACE_S_PER_M, "personal" if paces else "default"
+
+    def running_target_estimates(self, cutoff):
+        pace, source = self.running_pace(cutoff)
+        return {"estimates": {str(distance): estimate_running_duration(distance, pace)
+                              for distance in RUN_DISTANCE_PRESETS},
+                "source": source}
+
+    def jump_cadence(self, cutoff):
+        self.sync()
+        origin = utc_time(cutoff)
+        rates = []
+        with self.journal.connect() as db:
+            for row, summary in self.trend_history(db, "jump-rope", cutoff):
+                if utc_time(row["started"]) + timedelta(seconds=summary["duration"]) > origin:
+                    continue
+                bounds = summary.get("motion_bounds") or {}
+                active_s = bounds.get("active_duration_s")
+                rate = (60 * (bounds["active_event_count"] - 1 - len(bounds["pauses"])) / active_s
+                        if active_s else summary["frequency"])
+                if eligible("jump-rope", summary) and rate is not None and rate > 0:
+                    rates.append(rate)
+                if len(rates) == 10:
+                    break
+        return median(rates) if rates else JUMP_DEFAULT_CRUISE, "personal" if rates else "default"
+
+    def jump_target_estimates(self, cutoff):
+        cadence, source = self.jump_cadence(cutoff)
+        return {"cadence_jpm": cadence, "source": source,
+                "estimates": {str(seconds): estimate_jump_count(seconds, cadence) for seconds in TIME_PRESETS}}
+
+    def jump_history(self, plan):
         self.sync()
         with self.journal.connect() as db:
-            history = self.trend_history(db, sport, cutoff)
-            usual = []
-            if length is None:
-                recent = []
-                for row, summary in history:
-                    if eligible(sport, summary):
-                        recent.append((row, summary))
-                    if len(recent) == 10:
-                        break
-                same = [(row, summary) for row, summary in recent if row["wear"] == wear]
-                usual = same if len(same) >= 3 else recent
-                length = median(item["effective"] for _, item in usual) if usual else None
-                history = self.trend_history(db, sport, cutoff)
-            trend = trend_baseline(sport, wear, cutoff, history, length=length, unit=unit)
-            if usual and trend["phases"]["cruise"] is None:
-                trend["free_level"] = median(item["frequency"] for _, item in usual)
-                trend["level_history_ids"] = [row["id"] for row, _ in usual]
-            return trend
+            rows = db.execute("""SELECT m.*, t.snapshot AS take_snapshot FROM motion_records AS m
+                LEFT JOIN takes AS t ON m.take_id=t.id
+                WHERE m.sport='jump-rope' AND m.started<? AND m.deleted=0 AND m.origin<>'synthetic'
+                ORDER BY m.started,m.id""", (plan.started_at,)).fetchall()
+            for row in rows:
+                snapshot = json.loads(row["take_snapshot"]) if row["take_snapshot"] else None
+                if snapshot is None and plan.feedback != "off":
+                    continue
+                record = None
+                if row["capture"]:
+                    try:
+                        record = read_round(self.materials.store.capture_path(row["capture"]) / ROUND_FILE)
+                    except (OSError, KeyError, TypeError, ValueError):
+                        pass
+                if snapshot is not None and (record is None or not record.plan.windowed_jumps):
+                    record = self._legacy_jump_record(db, row, snapshot, plan.participant_id) or record
+                if (record is None or record.plan.sport != "jump-rope" or record.plan.synthetic
+                        or record.plan.feedback != plan.feedback or record.plan.participant_id != plan.participant_id
+                        or utc_time(record.ended_at) > utc_time(plan.started_at)):
+                    continue
+                if eligible("jump-rope", self.summary(db, row)):
+                    yield record
+
+    def _legacy_jump_record(self, db, row, snapshot, participant_id):
+        summary = self.summary(db, row)
+        bounds = summary.get("motion_bounds")
+        if bounds is None or not bounds["baseline_eligible"]:
+            return None
+        target = snapshot.get("jump_target")
+        if target is None:
+            try:
+                target = resolve_jump_target(snapshot.get("rhythm_target", "free"))
+            except ValueError:
+                return None
+        plan = studio_jump_plan(row["id"], snapshot.get("account_id") or participant_id, row["started"], row["wear"],
+                                target, bool(snapshot.get("guidance_version")))
+        take = self.journal.take(row["take_id"])
+        confirmations = [{"estimated_s": item.get("estimate_s", item["at_s"]), "available_s": item["at_s"],
+                          "span": item["segment"], "source": item["confirmation"].get("source", "detected")}
+                         for item in take["events"] if item["kind"] == "confirmation"
+                         and item.get("motion", item["confirmation"].get("type", "jump")) == "jump"]
+        return recorded_jump_round(plan, confirmations, bounds, summary["duration"])
+
+    def running_history(self, plan):
+        self.sync()
+        with self.journal.connect() as db:
+            rows = db.execute("""SELECT m.*, t.snapshot AS take_snapshot FROM motion_records AS m
+                LEFT JOIN takes AS t ON m.take_id=t.id
+                WHERE m.sport='running' AND m.started<? AND m.deleted=0 AND m.origin<>'synthetic'
+                ORDER BY m.started,m.id""", (plan.started_at,)).fetchall()
+            for row in rows:
+                record = None
+                if row["capture"]:
+                    try:
+                        record = read_round(self.materials.store.capture_path(row["capture"]) / ROUND_FILE)
+                    except (OSError, KeyError, TypeError, ValueError):
+                        pass
+                snapshot = json.loads(row["take_snapshot"]) if row["take_snapshot"] else None
+                if record is None and snapshot is not None:
+                    record = self._legacy_running_record(db, row, snapshot, plan.participant_id)
+                if (record is None or record.plan.sport != "running" or record.plan.synthetic
+                        or record.plan.feedback != plan.feedback or record.plan.participant_id != plan.participant_id
+                        or utc_time(record.ended_at) > utc_time(plan.started_at)):
+                    continue
+                if snapshot and snapshot.get("rhythm_target") == "400m" and "running_target" not in snapshot:
+                    # The 90-second window on old 400 m exports was a study crop.
+                    record = replace(record, plan=replace(record.plan, plan_known=False, plan_length=None,
+                                                          observation_length=record.plan.window_length))
+                yield record
+
+    def _legacy_running_record(self, db, row, snapshot, participant_id):
+        summary = self.summary(db, row)
+        if not eligible("running", summary) or not summary["intervals"]:
+            return None
+        origin = (summary.get("motion_bounds") or {}).get("effective_start_s")
+        intervals = summary["intervals"]
+        start_s = intervals[0]["start"] if origin is None else origin
+        end = (summary.get("motion_bounds") or {}).get("effective_end_s")
+        end_s = intervals[-1]["end"] if end is None else end
+        elapsed = min(MAX_DURATION, end_s - start_s)
+        if elapsed < WINDOW_S:
+            return None
+        plan = RoundPlan(row["id"], snapshot.get("account_id") or participant_id, "running",
+                         None, row["started"], plan_known=False,
+                         feedback="studio-guide" if snapshot.get("guidance_version") else "studio-motion",
+                         placement=row["wear"], observation_length=int(np.ceil(elapsed / WINDOW_S)) * WINDOW_S)
+        events = sorted({(time - start_s, item["run"]) for item in intervals
+                         for time in (item["start"], item["end"]) if start_s <= time <= start_s + elapsed})
+        actions = tuple(Action(i, time, time, span) for i, (time, span) in enumerate(events, 1))
+        gaps = tuple((max(0.0, a - start_s), min(elapsed, b - start_s))
+                     for a, b, state in summary["timeline"] if state != "active" and a < end_s and b > start_s)
+        ended = utc_time(row["started"]) + timedelta(seconds=summary["duration"])
+        baseline = Baseline(plan.coordinates, (None,) * len(plan.coordinates), "steps/min",
+                            "legacy-studio", "studio-trend-v1", row["started"])
+        return RoundRecord(plan, baseline, ended.isoformat(), elapsed, "legacy-studio",
+                           measure(plan, actions, gaps, elapsed_s=elapsed))
+
+    def preexercise(self, sport, wear, cutoff, length, unit, *, plan=None):
+        if sport == "running":
+            if plan is None:
+                target = {"duration_s": length, "plan_known": length is not None}
+                plan = running_plan("studio-preexercise", "studio-default", cutoff, wear, target, False)
+            return running_prior(plan, tuple(self.running_history(plan)))
+        if plan is None:
+            plan = studio_jump_plan("studio-preexercise", "studio-default", cutoff, wear, {"jump_count": length}, False)
+        return jump_prior(plan, tuple(self.jump_history(plan)))
 
     def baseline(self, key):
         with self.journal.connect() as db:

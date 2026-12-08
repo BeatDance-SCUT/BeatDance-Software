@@ -1,0 +1,380 @@
+[
+  {
+    "capture": "2026-11-03/132646_667922_a901f397",
+    "detected": 0,
+    "active": 0,
+    "eligible": false,
+    "scored": false,
+    "target_jumps": null,
+    "start_s": null,
+    "end_s": null,
+    "active_s": 0.0,
+    "rejections": [
+      "uncommitted_bounds",
+      "insufficient_active_duration",
+      "insufficient_active_events"
+    ]
+  },
+  {
+    "capture": "2026-11-03/134033_550286_afcf4c70",
+    "detected": 0,
+    "active": 0,
+    "eligible": false,
+    "scored": false,
+    "target_jumps": null,
+    "start_s": null,
+    "end_s": null,
+    "active_s": 0.0,
+    "rejections": [
+      "uncommitted_bounds",
+      "insufficient_active_duration",
+      "insufficient_active_events"
+    ]
+  },
+  {
+    "capture": "2026-11-03/135700_210946_e954b4ce",
+    "detected": 15,
+    "active": 0,
+    "eligible": false,
+    "scored": false,
+    "target_jumps": null,
+    "start_s": null,
+    "end_s": null,
+    "active_s": 0.0,
+    "rejections": [
+      "uncommitted_bounds",
+      "insufficient_active_duration",
+      "insufficient_active_events"
+    ]
+  },
+  {
+    "capture": "2026-11-03/140214_444126_30963eb3",
+    "detected": 0,
+    "active": 0,
+    "eligible": false,
+    "scored": false,
+    "target_jumps": null,
+    "start_s": null,
+    "end_s": null,
+    "active_s": 0.0,
+    "rejections": [
+      "uncommitted_bounds",
+      "insufficient_active_duration",
+      "insufficient_active_events"
+    ]
+  },
+  {
+    "capture": "2026-11-03/140331_586717_5508cb19",
+    "detected": 65,
+    "active": 65,
+    "eligible": true,
+    "scored": true,
+    "target_jumps": null,
+    "start_s": 0.8156459876448879,
+    "end_s": 54.670004,
+    "active_s": 28.380551087411853,
+    "rejections": []
+  },
+  {
+    "capture": "2026-11-04/121723_291114_4da4bcc3",
+    "detected": 5,
+    "active": 0,
+    "eligible": false,
+    "scored": false,
+    "target_jumps": null,
+    "start_s": null,
+    "end_s": null,
+    "active_s": 0.0,
+    "rejections": [
+      "uncommitted_bounds",
+      "insufficient_active_duration",
+      "insufficient_active_events"
+    ]
+  },
+  {
+    "capture": "2026-11-04/125933_337845_8e4eafd3",
+    "detected": 68,
+    "active": 61,
+    "eligible": true,
+    "scored": true,
+    "target_jumps": null,
+    "start_s": 17.174276853022565,
+    "end_s": 45.76931256063291,
+    "active_s": 28.595035707610347,
+    "rejections": []
+  },
+  {
+    "capture": "2026-11-04/130348_246547_2b961619",
+    "detected": 81,
+    "active": 74,
+    "eligible": true,
+    "scored": true,
+    "target_jumps": null,
+    "start_s": 9.389996,
+    "end_s": 39.089995,
+    "active_s": 29.699999000000002,
+    "rejections": []
+  },
+  {
+    "capture": "2026-11-04/130655_838370_9b3bc686",
+    "detected": 78,
+    "active": 74,
+    "eligible": true,
+    "scored": true,
+    "target_jumps": null,
+    "start_s": 6.220002,
+    "end_s": 36.209996,
+    "active_s": 29.989994,
+    "rejections": []
+  },
+  {
+    "capture": "2026-11-16/083746_282699_f775ef0f",
+    "detected": 0,
+    "active": 0,
+    "eligible": false,
+    "scored": false,
+    "target_jumps": null,
+    "start_s": null,
+    "end_s": null,
+    "active_s": 0.0,
+    "rejections": [
+      "uncommitted_bounds",
+      "insufficient_active_duration",
+      "insufficient_active_events"
+    ]
+  },
+  {
+    "capture": "2026-11-16/084713_579989_fbdc37d9",
+    "detected": 0,
+    "active": 0,
+    "eligible": false,
+    "scored": false,
+    "target_jumps": null,
+    "start_s": null,
+    "end_s": null,
+    "active_s": 0.0,
+    "rejections": [
+      "uncommitted_bounds",
+      "insufficient_active_duration",
+      "insufficient_active_events"
+    ]
+  },
+  {
+    "capture": "2026-11-16/085242_609633_fc6a79e0",
+    "detected": 0,
+    "active": 0,
+    "eligible": false,
+    "scored": false,
+    "target_jumps": null,
+    "start_s": null,
+    "end_s": null,
+    "active_s": 0.0,
+    "rejections": [
+      "uncommitted_bounds",
+      "insufficient_active_duration",
+      "insufficient_active_events"
+    ]
+  },
+  {
+    "capture": "2026-11-16/085801_212149_aff70245",
+    "detected": 0,
+    "active": 0,
+    "eligible": false,
+    "scored": false,
+    "target_jumps": null,
+    "start_s": null,
+    "end_s": null,
+    "active_s": 0.0,
+    "rejections": [
+      "uncommitted_bounds",
+      "insufficient_active_duration",
+      "insufficient_active_events"
+    ]
+  },
+  {
+    "capture": "2026-11-16/090546_878807_985bbb6c",
+    "detected": 0,
+    "active": 0,
+    "eligible": false,
+    "scored": false,
+    "target_jumps": null,
+    "start_s": null,
+    "end_s": null,
+    "active_s": 0.0,
+    "rejections": [
+      "uncommitted_bounds",
+      "insufficient_active_duration",
+      "insufficient_active_events"
+    ]
+  },
+  {
+    "capture": "2026-11-16/090708_713706_770582e9",
+    "detected": 0,
+    "active": 0,
+    "eligible": false,
+    "scored": false,
+    "target_jumps": null,
+    "start_s": null,
+    "end_s": null,
+    "active_s": 0.0,
+    "rejections": [
+      "uncommitted_bounds",
+      "insufficient_active_duration",
+      "insufficient_active_events"
+    ]
+  },
+  {
+    "capture": "2026-11-16/090808_320114_061c0607",
+    "detected": 14,
+    "active": 0,
+    "eligible": false,
+    "scored": false,
+    "target_jumps": null,
+    "start_s": null,
+    "end_s": null,
+    "active_s": 0.0,
+    "rejections": [
+      "uncommitted_bounds",
+      "insufficient_active_duration",
+      "insufficient_active_events"
+    ]
+  },
+  {
+    "capture": "2026-11-16/090954_593521_2539e79c",
+    "detected": 150,
+    "active": 150,
+    "eligible": true,
+    "scored": true,
+    "target_jumps": null,
+    "start_s": 11.84,
+    "end_s": 101.68879769172237,
+    "active_s": 64.31723980370782,
+    "rejections": []
+  },
+  {
+    "capture": "2026-11-16/092125_904879_c79e4ad0",
+    "detected": 0,
+    "active": 0,
+    "eligible": false,
+    "scored": false,
+    "target_jumps": null,
+    "start_s": null,
+    "end_s": null,
+    "active_s": 0.0,
+    "rejections": [
+      "uncommitted_bounds",
+      "insufficient_active_duration",
+      "insufficient_active_events"
+    ]
+  },
+  {
+    "capture": "2026-11-16/092154_775033_74223688",
+    "detected": 163,
+    "active": 159,
+    "eligible": true,
+    "scored": true,
+    "target_jumps": null,
+    "start_s": 8.58,
+    "end_s": 115.10236759390038,
+    "active_s": 78.03516794431398,
+    "rejections": []
+  },
+  {
+    "capture": "2026-11-16/093442_353024_fca92f01",
+    "detected": 104,
+    "active": 104,
+    "eligible": true,
+    "scored": true,
+    "target_jumps": null,
+    "start_s": 13.99727545461846,
+    "end_s": 79.96149582964216,
+    "active_s": 40.955279880692224,
+    "rejections": []
+  },
+  {
+    "capture": "2026-11-16/094723_174144_76d559a4",
+    "detected": 172,
+    "active": 172,
+    "eligible": true,
+    "scored": true,
+    "target_jumps": null,
+    "start_s": 11.06,
+    "end_s": 75.0189339174367,
+    "active_s": 63.958933917436696,
+    "rejections": []
+  },
+  {
+    "capture": "2026-11-16/095611_637082_2b708648",
+    "detected": 107,
+    "active": 107,
+    "eligible": false,
+    "scored": false,
+    "target_jumps": null,
+    "start_s": 22.85249766678973,
+    "end_s": 292.52839053159965,
+    "active_s": 42.554764750620876,
+    "rejections": [
+      "pause_ratio"
+    ]
+  },
+  {
+    "capture": "2026-11-16/100405_696344_6ec98ae2",
+    "detected": 91,
+    "active": 91,
+    "eligible": true,
+    "scored": true,
+    "target_jumps": null,
+    "start_s": 45.890863466562095,
+    "end_s": 92.34,
+    "active_s": 38.65361079415369,
+    "rejections": []
+  },
+  {
+    "capture": "2026-12-03/c1d57fc91e5047058a4fcaf8af018633",
+    "detected": 247,
+    "active": 247,
+    "eligible": true,
+    "scored": true,
+    "target_jumps": null,
+    "start_s": 0.6,
+    "end_s": 115.33871591661246,
+    "active_s": 73.60745943523482,
+    "rejections": []
+  },
+  {
+    "capture": "2026-12-04/169f66e7a51b4adea183aabc64ae2693",
+    "detected": 225,
+    "active": 225,
+    "eligible": true,
+    "scored": true,
+    "target_jumps": null,
+    "start_s": 1.9681813456425696,
+    "end_s": 70.93361186631273,
+    "active_s": 68.96543052067015,
+    "rejections": []
+  },
+  {
+    "capture": "2026-12-04/6527b70993d44b758269f83cd68e296e",
+    "detected": 489,
+    "active": 478,
+    "eligible": true,
+    "scored": true,
+    "target_jumps": null,
+    "start_s": 13.76288113843868,
+    "end_s": 240.97882822316402,
+    "active_s": 174.2349030238857,
+    "rejections": []
+  },
+  {
+    "capture": "2026-12-04/f9ee639976c54a4dbce58b4caf2ae6db",
+    "detected": 396,
+    "active": 396,
+    "eligible": true,
+    "scored": true,
+    "target_jumps": null,
+    "start_s": 1.04,
+    "end_s": 153.0301880890744,
+    "active_s": 147.74727427211516,
+    "rejections": []
+  }
+]

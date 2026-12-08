@@ -14,6 +14,7 @@ export interface RhythmTrend {
 export interface LiveRhythm {
   stage: "listening" | "settling" | "guiding" | "break_hold" | "ended" | null;
   prior_median: number | null;
+  prior_source?: string;
   today_offset: number | null;
   trend_note: string;
 }

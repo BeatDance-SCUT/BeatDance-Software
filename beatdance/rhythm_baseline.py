@@ -15,7 +15,7 @@ RECENT_WEIGHTS = (0.0, 0.5, 1.0)
 DEFAULT_SHRINKAGE = 0.5
 
 
-def available_history(history, plan, cutoff_at=None):
+def available_history(history, plan, cutoff_at=None, *, label_versions=(LABEL_VERSION,)):
     cutoff = utc_time(cutoff_at or plan.started_at)
     if cutoff > utc_time(plan.started_at):
         raise ValueError("history cutoff cannot follow the round start")
@@ -24,7 +24,7 @@ def available_history(history, plan, cutoff_at=None):
     for record in history:
         previous = record.plan
         if (previous.round_id == plan.round_id or utc_time(previous.started_at) >= cutoff
-                or utc_time(record.ended_at) > cutoff or record.label_version != LABEL_VERSION
+                or utc_time(record.ended_at) > cutoff or record.label_version not in label_versions
                 or not any(point.value is not None for point in record.points)):
             continue
         if previous.round_id in seen:
@@ -154,7 +154,7 @@ def select_node_parameters(plan, history):
     # With few repetitions, learn one weight using past targets of the same sport.
     for target in history:
         other = target.plan
-        if (other.sport, other.synthetic, other.feedback, other.plan_known) != (
+        if other.plan_length is None or (other.sport, other.synthetic, other.feedback, other.plan_known) != (
                 plan.sport, plan.synthetic, plan.feedback, plan.plan_known):
             continue
         day = utc_time(other.started_at).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -192,7 +192,7 @@ def predict_baseline(plan, history=(), *, model="nodes", cutoff_at=None, node_pa
     coefficients, support, unsupported_from = (), (), None
     if not personal and not cohort:
         values = (None,) * len(plan.coordinates)
-    elif model == "nodes":
+    elif model == "nodes" and plan.plan_length is not None:
         weight, shrinkage, tuning_ids = (node_parameters if node_parameters is not None
                                          else select_node_parameters(plan, history))
         values, coefficients, support, unsupported_from = _nodes(plan, personal, cohort, weight, shrinkage)

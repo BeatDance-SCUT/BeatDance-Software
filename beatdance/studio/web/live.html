@@ -77,7 +77,39 @@
         </section>
         <section class="panel session-panel prep-device" aria-labelledby="devices-title">
           <h2 id="devices-title">准备就绪即可开始</h2>
-          <fieldset id="rhythm-target" class="rhythm-target"><legend>运动目标</legend><div class="form-row" id="target-choices"></div></fieldset>
+          <fieldset id="rhythm-target" class="rhythm-target">
+            <legend>运动目标</legend>
+            <div id="jump-target">
+              <div class="form-row" role="group" aria-label="跳绳目标模式">
+                <button id="jump-open" type="button" aria-pressed="true">自由跳（不设终点）</button>
+                <button id="jump-planned" type="button" aria-pressed="false" aria-controls="jump-plan">定目标跳</button>
+              </div>
+              <div id="jump-plan" hidden>
+                <div class="form-row" id="jump-count-presets" role="group" aria-label="跳数预设"></div>
+                <div class="form-row" id="jump-time-presets" role="group" aria-label="换算跳数的时长预设"></div>
+                <div class="form-row jump-fields">
+                  <label>目标跳数（30–2000 跳）<input id="jump-count" type="number" min="30" max="2000" step="1" inputmode="numeric" value="200" required></label>
+                  <label>换算时长（秒，可选）<input id="jump-duration" type="number" min="30" max="1800" step="1" inputmode="numeric" placeholder="30–1800"></label>
+                </div>
+                <p id="jump-estimate" class="hint" aria-live="polite" hidden></p>
+              </div>
+            </div>
+            <div id="running-target" hidden>
+              <div class="form-row" role="group" aria-label="跑步目标模式">
+                <button id="run-open" type="button" aria-pressed="true">自由跑（不设终点）</button>
+                <button id="run-planned" type="button" aria-pressed="false" aria-controls="running-plan">定目标跑</button>
+              </div>
+              <div id="running-plan" hidden>
+                <div class="form-row" id="run-time-presets" role="group" aria-label="时长预设"></div>
+                <div class="form-row" id="run-distance-presets" role="group" aria-label="距离预设"></div>
+                <div class="form-row run-duration" role="group" aria-label="目标时长（1 至 60 分钟）">
+                  <label>分钟<input id="run-minutes" type="number" min="1" max="60" step="1" inputmode="numeric" value="3"></label>
+                  <label>秒<input id="run-seconds" type="number" min="0" max="59" step="1" inputmode="numeric" value="0"></label>
+                </div>
+                <p id="run-estimate" class="hint" aria-live="polite" hidden></p>
+              </div>
+            </div>
+          </fieldset>
           <ol class="device-path" aria-label="开始运动的步骤"><li>连接腕带</li><li>挥腕认领</li><li>启用声音</li></ol>
           <div class="prep-status"><span class="signal-mark" aria-hidden="true"><i></i><i></i><i></i></span><p id="control-status">正在检查本机连接。</p></div>
           <div id="device-choice" hidden>

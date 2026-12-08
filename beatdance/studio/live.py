@@ -17,23 +17,28 @@ from ..imu_udp import (
     DISCOVERY_PORT, DISCOVERY_PROBE, DISCOVERY_REPLY, FLAT_AXES, RAW_COLUMNS,
     bind_udp_socket, parse_packet,
 )
+from ..motion_bounds import MotionBoundsTracker
 from ..packet_clock import PacketClock
+from ..running_distance import DistanceCalibration, RunningDistanceEstimator, distance_in_bounds, resolve_height
 from ..running_rhythm import RunningRhythmCounter
 from .continuous import ContinuousGuide, MIN_LEAD_S, PARAMETERS, PROGRESSIVE_VERSION, ProgressiveGuide
 from .guidance import MODE
 from .journal import encode
-from .live_rhythm import LiveRhythm, freeze_prior, target_lengths
+from .jump_rope import resolve_jump_target
+from .live_rhythm import LiveRhythm, freeze_prior
 from .profiles import (
     PRESETS, CalibrationRun, Profiles, calibration_result, preset_beat, short_text, tone,
 )
-from .rhythm import MAX_DURATION, TAIL, MotionSample, RhythmReplay
-from .running import RUNNING_CANDIDATES, RunningLiveReplay
+from .rhythm import TAIL, MotionSample, RhythmReplay
+from .running import RUNNING_CANDIDATES, RunningLiveReplay, resolve_running_target
 from .running_guide import PARAMETERS as RUN_PARAMETERS, RunningContinuousGuide
 from .sport import SPORTS, sport_id
+from .trend_baseline import running_plan, studio_jump_plan
 
 LEASE_SECONDS = 4
 RECOVERY_SECONDS = 30
 SOURCE_TIMEOUT = 5
+ARRIVAL_GAP_SECONDS = 0.25
 FIT_FIELDS = ("initial_actions", "window", "min_period_s", "max_period_s", "fresh_s", "initial_spread")
 
 
@@ -81,9 +86,19 @@ class Take:
         self.id = take_id
         self.snapshot = snapshot
         self.sport = snapshot.get("sport", "jump-rope")
+        self.motion_bounds = MotionBoundsTracker(self.sport)
+        self.running_distance = None
+        self.distance_steps = []
+        if self.sport == "running":
+            calibration = snapshot.get("running_distance_calibration")
+            self.running_distance = RunningDistanceEstimator(
+                height_m=snapshot.get("height_m"),
+                calibration=DistanceCalibration.from_dict(calibration) if calibration is not None else None,
+            )
         self.guided = snapshot.get("mode") == MODE
         self.started_utc = started_utc or datetime.now(timezone.utc).isoformat()
-        self.rhythm = LiveRhythm(snapshot, take_id, self.started_utc) if "prior_baseline" in snapshot else None
+        self.rhythm = (LiveRhythm(snapshot, take_id, self.started_utc, self.motion_bounds)
+                       if "prior_baseline" in snapshot else None)
         self.guide = self.make_guide() if self.guided else None
         self.slow_forecasts = 0
         self.guide_cursor = 0
@@ -164,16 +179,25 @@ class Take:
             self.break_motion(now, "motion_ended")
         elif self.rhythm and state != "ended":
             self.rhythm.break_motion()
+        if state == "paused" or reason in {"signal_gap", "device_restart"}:
+            self.interrupt_bounds(now, reason)
+        if not self.guided and self.running_distance is not None:
+            self.running_distance.break_motion()
         self.replay = None
         self.cadence = self.swing_rate = None
         self.event("cutoff", now, cutoff_mono=now, reason=reason)
-        self.event("state", now, state=state, reason=reason)
+        metrics = {}
+        if state == "ended":
+            metrics["motion_bounds"] = self.motion_bounds.finish(now - self.started)
+            if self.running_distance is not None:
+                metrics["running_distance"] = self.distance_summary(inactive="ended", bounds=metrics["motion_bounds"])
+        self.event("state", now, state=state, reason=reason, **metrics)
         self.flush(now)
 
     def make_replay(self):
         if self.sport == "running":
             return RunningLiveReplay(self.snapshot["preset"].removeprefix("running-"), schedule=not self.guided)
-        return RhythmReplay(guard=True)
+        return RhythmReplay(guard=True, max_duration_s=None)
 
     def make_guide(self):
         version = self.snapshot.get("guidance_version")
@@ -189,10 +213,11 @@ class Take:
     def guide_time(self, local):
         return max(0, self.fit.to_host(local) - self.started)
 
-    def publish_confirmations(self, replay, before, now, *, eligible=True):
+    def publish_confirmations(self, replay, before, now, *, eligible=True, axes=None, quiet=None):
         confirmations = replay.confirmations[before:]
         actions = sum(row.get("type") != "arm" for row in confirmations)
         running = self.sport == "running"
+        observations = []
         for confirmation in confirmations:
             event_type = confirmation.get("type", "jump")
             self.count += event_type != "arm"
@@ -205,12 +230,25 @@ class Take:
                     {**confirmation, "estimated_s": estimate,
                      "source": "step" if running else confirmation["source"]}, now - self.started,
                     eligible=eligible and actions == 1 and current)
-            if self.rhythm and event_type != "arm":
-                self.rhythm.observe(estimate, now - self.started, self.clock.segment,
-                                    self.map_shift + confirmation["estimated_s"],
-                                    confirmation.get("source", event_type), fresh=eligible and current)
+            if event_type != "arm":
+                observations.append((min(estimate, now - self.started), self.clock.segment,
+                                     self.map_shift + confirmation["estimated_s"],
+                                     confirmation.get("source", event_type), current))
             self.event("confirmation", now, confirmation=confirmation, motion=event_type,
                        estimate_s=estimate, estimate_mono=self.fit.to_host(confirmation["estimated_s"]), **evidence)
+        self.update_motion(now, observations, axes=axes, quiet=quiet)
+
+    def update_motion(self, now, actions=(), *, axes=None, quiet=None):
+        elapsed = now - self.started
+        self.motion_bounds.update(elapsed, ((stamp, source) for stamp, _, _, source, current in actions if current),
+                                  axes=axes, quiet_motion=quiet)
+        if self.rhythm:
+            self.rhythm.update_motion(elapsed, actions)
+
+    def interrupt_bounds(self, now, reason):
+        self.motion_bounds.break_motion(now - self.started, reason)
+        if self.rhythm:
+            self.rhythm.update_motion(now - self.started)
 
     def break_motion(self, now, reason):
         if self.replay is not None and self.sport == "jump-rope":
@@ -218,11 +256,14 @@ class Take:
             before = len(replay.confirmations)
             replay.log_confirmations(replay.counter.finish(), settled=True)
             self.publish_confirmations(replay, before, now, eligible=False)
+        if self.running_distance is not None:
+            self.running_distance.break_motion()
         self.replay = None
         self.guide.break_motion(now - self.started, reason)
-        if self.rhythm and reason != "motion_ended":
-            self.rhythm.break_motion()
-            self.slow_forecasts = 0
+        if reason != "motion_ended":
+            self.interrupt_bounds(now, "pause" if reason == "motion_paused" else reason)
+            if self.rhythm:
+                self.slow_forecasts = 0
 
     def advance_music(self, now):
         for beat, missed in self.guide.tick(now - self.started, gyro=self.guide_gyro, brightness=self.guide_tone):
@@ -281,10 +322,7 @@ class Take:
         if self.pause or self.rhythm is None:
             return
         guide = self.guide
-        phrase = guide.visual["phrase"] if guide and guide.visual else None
-        if self.sport == "jump-rope" and not guide and self.bar:
-            phrase = (self.bar - 1) // 4
-        result = self.rhythm.forecast(now - self.started, phrase)
+        result = self.rhythm.forecast(now - self.started)
         if result is None:
             if isinstance(guide, ProgressiveGuide) and not self.rhythm.summary["forecast_next"]:
                 guide.forecast_slow = False
@@ -292,8 +330,10 @@ class Take:
             return
         if isinstance(guide, ProgressiveGuide) and guide.stage == "guiding":
             bpm = guide.bpm
-            slow = result["observed"] < bpm * .985 and all(
-                point["rate"] <= bpm * .95 for point in result["forecast_next"] if point["in_s"] >= 10)
+            forecasts = result["forecast_next"]
+            tail = (forecasts[-3:] if self.sport == "jump-rope"
+                    else [point for point in forecasts if point["in_s"] >= 10])
+            slow = result["observed"] < bpm * .985 and all(point["rate"] <= bpm * .95 for point in tail)
             self.slow_forecasts = self.slow_forecasts + 1 if slow else 0
             guide.forecast_slow = self.slow_forecasts >= 2
             if guide.forecast_slow:
@@ -318,7 +358,7 @@ class Take:
         self.writer.writerow(dict(host_s=time(), seg=clock.segment, time=device_s, seq=sample.seq,
                                   t_us=sample.t_us, t_ms=sample.t_us // 1000, **dict(zip(FLAT_AXES, axes))))
         self.packet_count += 1
-        gap = self.last_sample is not None and now - self.last_sample > 0.25
+        gap = self.last_sample is not None and now - self.last_sample > ARRIVAL_GAP_SECONDS
         device_gap = (self.replay is not None and self.replay.previous is not None
                       and device_s - self.replay.previous.device_s > self.replay.max_gap)
         self.last_sample = now
@@ -349,11 +389,17 @@ class Take:
         delayed = now - self.fit.to_host(device_s - self.map_shift) > .10
         if self.sport == "running":
             self.swing_rate = replay.swing_rate
+            steps = (item["estimated_s"] for item in replay.confirmations[previous_confirmations:]
+                     if item["type"] == "step")
+            strides = self.running_distance.push_imu(device_s - replay.offset, *axes, self.segment, confirmed_steps=steps)
+            self.distance_steps.extend((min(self.guide_time(stamp), now - self.started), stride) for stamp, stride in strides)
+        quiet = self.sport == "jump-rope" and replay.quiet_motion and not delayed
+        bounds_sample = {"axes": axes if self.sport == "running" and not delayed else None,
+                         "quiet": quiet if self.sport == "jump-rope" or delayed else None}
         if self.guided:
             if self.guide.activity in {"signal_gap", "device_restart"} and not delayed:
                 self.guide.set_activity(now - self.started, "receiving")
-            self.publish_confirmations(replay, previous_confirmations, now, eligible=not delayed)
-            quiet = self.sport == "jump-rope" and replay.quiet_motion and not delayed
+            self.publish_confirmations(replay, previous_confirmations, now, eligible=not delayed, **bounds_sample)
             self.guide.motion_tick(now - self.started, quiet=quiet)
             if self.rhythm and self.guide.activity == "motion_stopped":
                 self.rhythm.break_motion()
@@ -380,7 +426,7 @@ class Take:
                 self.event("missed", now, target_mono=self.fit.to_host(missed["target_s"]),
                            target_s=self.guide_time(missed["target_s"]), number=missed.get("number"),
                            section=missed.get("section"), reason="device_clock")
-        self.publish_confirmations(replay, previous_confirmations, now, eligible=not delayed)
+        self.publish_confirmations(replay, previous_confirmations, now, eligible=not delayed, **bounds_sample)
         if len(beat_clock.beats) > previous_beat:
             for beat in beat_clock.beats[previous_beat:]:
                 self.publish_beat(beat, now)
@@ -408,6 +454,23 @@ class Take:
                 for note in music["notes"]]}}
         self.event("beat", now, target_mono=target,
                    beat={**beat, "span": self.segment, "bar": self.bar, "target_s": start})
+
+    def distance_status(self, now):
+        if self.running_distance is None:
+            return None
+        if self.pause or self.state == "paused":
+            return self.distance_summary(inactive="paused")
+        if self.last_sample is not None and now - self.last_sample > ARRIVAL_GAP_SECONDS:
+            return self.distance_summary(inactive="signal_gap")
+        device_now = None
+        if self.replay is not None and self.replay.previous is not None:
+            device_now = self.replay.previous.device_s - self.replay.offset + max(0, now - self.last_sample)
+        return self.distance_summary(now_s=device_now)
+
+    def distance_summary(self, *, bounds=None, **options):
+        bounds = self.motion_bounds.snapshot() if bounds is None else bounds
+        return {**self.running_distance.snapshot(**options),
+                "active_distance_m": distance_in_bounds(self.distance_steps, bounds)}
 
     def finish(self, now, status):
         self.interrupt(now, "ended", status)
@@ -510,8 +573,8 @@ class LiveStudio:
                 break
 
     def accept(self, sample, ip, sock):
-        now = monotonic()
         with self.lock:
+            now = monotonic()
             if not self.sockets or self.sockets[0] is not sock:
                 return
             self.expire_sources(now)
@@ -568,8 +631,8 @@ class LiveStudio:
 
     def watch(self):
         while not self.stop.wait(0.025):
-            now = monotonic()
             with self.lock:
+                now = monotonic()
                 try:
                     if self.controller is not None and now >= self.expires:
                         self.release(self.controller, now)
@@ -577,16 +640,15 @@ class LiveStudio:
                     if take:
                         if take.disconnect_at is not None and now - take.disconnect_at >= self.recovery_seconds:
                             self.finish(now, "recoverable")
-                        elif now - take.started >= MAX_DURATION:
-                            self.finish(now, "saved")
                         else:
-                            if take.last_sample is not None and now - take.last_sample > 0.25:
+                            if take.last_sample is not None and now - take.last_sample > ARRIVAL_GAP_SECONDS:
                                 if take.guided and not take.pause and take.guide.activity != "signal_gap":
                                     take.break_motion(now, "signal_gap")
                                 elif not take.guided and take.replay is not None:
                                     take.interrupt(now, "lost", "signal_gap")
                             if take.guided:
                                 take.advance_music(now)
+                            take.update_motion(now)
                             take.forecast_rhythm(now)
                             if now - take.last_flush >= 0.25:
                                 take.flush(now)
@@ -620,8 +682,8 @@ class LiveStudio:
 
     def command(self, action, data):
         client = identity(data.get("client"))
-        now = monotonic()
         with self.lock:
+            now = monotonic()
             if action == "control":
                 if self.controller not in {None, client}:
                     raise ValueError("另一标签页正在控制演奏。")
@@ -750,16 +812,42 @@ class LiveStudio:
                     if not isinstance(algorithm, str) or algorithm not in RUNNING_CANDIDATES:
                         raise ValueError("请选择跑步编曲。")
                     snapshot.update(preset=algorithm, wear="右腕 · 跑步预设", calibration=None)
+                    if data.get("height_m") is not None or data.get("height_cm") is not None:
+                        snapshot["height_m"] = resolve_height(data.get("height_m"), data.get("height_cm"))
+                    if data.get("running_distance_calibration") is not None:
+                        calibration = DistanceCalibration.from_dict(data["running_distance_calibration"])
+                        snapshot["running_distance_calibration"] = calibration.to_dict()
                 elif choice:
                     snapshot["preset"] = choice
                 mode = data.get("mode", "motion")
                 if mode not in ("motion", MODE):
                     raise ValueError("请选择适用于该运动的节拍模式。")
                 target = data.get("rhythm_target", "free")
-                length, _, unit = target_lengths(sport, target)
                 cutoff = datetime.now(timezone.utc).isoformat()
+                plan = None
+                if sport == "running":
+                    duration, distance = data.get("plan_duration_s"), data.get("distance_m")
+                    resolved = resolve_running_target(target, duration, distance)
+                    if resolved["distance_m"] is not None and self.records is not None:
+                        pace, _ = self.records.running_pace(cutoff)
+                        resolved = resolve_running_target(target, duration, distance, pace_s_per_m=pace)
+                    length, unit = resolved["duration_s"], "elapsed_s"
+                    snapshot["running_target"] = resolved
+                    plan = running_plan(key, self.participant_id or snapshot["profile"], cutoff,
+                                        snapshot["wear"], resolved, mode == MODE)
+                else:
+                    count, duration = data.get("plan_jump_count"), data.get("plan_duration_s")
+                    resolved = resolve_jump_target(target, count, duration)
+                    if duration is not None and self.records is not None:
+                        cadence, _ = self.records.jump_cadence(cutoff)
+                        resolved = resolve_jump_target(target, count, duration, cadence_jpm=cadence)
+                    snapshot["jump_target"] = resolved
+                    length, unit = resolved["jump_count"], "actions"
+                    plan = studio_jump_plan(key, self.participant_id or snapshot["profile"], cutoff,
+                                            snapshot["wear"], resolved, mode == MODE)
                 snapshot.update(rhythm_target=target, account_id=self.participant_id,
-                                prior_baseline=freeze_prior(self.records, sport, snapshot["wear"], cutoff, length, unit))
+                                prior_baseline=freeze_prior(self.records, sport, snapshot["wear"], cutoff,
+                                                            length, unit, plan=plan))
                 if mode == MODE:
                     guide_class = RunningContinuousGuide if sport == "running" else ProgressiveGuide
                     parameters = RUN_PARAMETERS if sport == "running" else PARAMETERS
@@ -857,6 +945,8 @@ class LiveStudio:
             "instrument": ({key: value for key, value in take.snapshot.items()
                             if key not in {"prior_baseline", "account_id"}} if take else None),
             "sport": take.sport if take else None, "count": take.count if take else 0,
+            "motion_bounds": take.motion_bounds.snapshot() if take else None,
+            "running_distance": take.distance_status(now) if take else None,
             "cadence": (take.guide.cadence_spm if take.guide else take.cadence) if take else None,
             "guidance": take.guide.snapshot() if take and take.guided else None,
             "personal_rhythm": ({**take.rhythm.summary, "stage": getattr(take.guide, "stage", None)}

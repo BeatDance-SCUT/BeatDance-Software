@@ -11,6 +11,7 @@ import numpy as np
 
 from beatdance.imu_udp import IMUSample
 from beatdance.rhythm_capture import load_rounds
+from beatdance.rhythm_fpca import RUNNING_FPCA_VERSION
 from beatdance.rhythm_online import GRUForecast, _network
 from beatdance.studio.continuous import CONTINUOUS_VERSIONS, ProgressiveGuide
 from beatdance.studio.guidance import MODE
@@ -20,6 +21,7 @@ from beatdance.studio.live import Take
 from beatdance.studio.live_rhythm import freeze_prior
 from beatdance.studio.profiles import DEFAULT_SNAPSHOT
 from beatdance.studio.records import Records, summarize
+from beatdance.studio.running import resolve_running_target
 from beatdance.studio.running_guide import RunningContinuousGuide
 from beatdance.studio.trend_baseline import MODEL_DIR, project
 from beatdance.studio.works import active_beats
@@ -159,7 +161,8 @@ class LiveRoundTests(unittest.TestCase):
                 key = uuid4().hex
                 running = sport == "running"
                 wear = "right"
-                prior = freeze_prior(None, sport, wear, STARTED, 100, "effective_s" if running else "actions")
+                duration = resolve_running_target(target)["duration_s"] if running else 100
+                prior = freeze_prior(None, sport, wear, STARTED, duration, "elapsed_s" if running else "actions")
                 settings = {**DEFAULT_SNAPSHOT, "sport": sport, "mode": MODE,
                             "rhythm_target": target, "guidance_version": version, "prior_baseline": prior, "wear": wear}
                 if running:
@@ -188,7 +191,7 @@ class LiveRoundTests(unittest.TestCase):
                 saved = journal.take(key)
                 record, = load_rounds(take.path)
                 self.assertEqual(record.plan.feedback, "studio-guide")
-                self.assertEqual(record.plan.plan_length, 90 if running else 100)
+                self.assertEqual(record.plan.plan_length, duration)
                 self.assertTrue((take.path / "rhythm_baseline.json").is_file())
                 self.assertGreater(len(record.actions), 30)
                 self.assertTrue(any(end - start >= 8 for start, end in record.gaps))
@@ -198,7 +201,9 @@ class LiveRoundTests(unittest.TestCase):
                 self.assertTrue(guide["forecasts"])
                 self.assertTrue(any(row["trigger"] == "signal_gap" for row in guide["phases"]))
                 if running:
-                    self.assertTrue(any(row["reference_400m"] for row in guide["forecasts"]))
+                    self.assertEqual(record.baseline.model_version, RUNNING_FPCA_VERSION)
+                    self.assertTrue(all(row["method"] == "running-ewma-decay-v1" for row in guide["forecasts"]))
+                    self.assertEqual(len(guide["forecasts"]), len(record.predictions))
                 gap = [beat for beat in guide["beats"] if 15.1 <= beat["time_s"] < 23]
                 self.assertGreaterEqual(len(gap), 13)
                 self.assertFalse(any(beat["status"] == "missed" for beat in gap))

@@ -8,6 +8,44 @@ from ..running_rhythm import RunningRhythmCounter
 from ..running_steps import MAX_GAP_SECONDS, MAX_STEP_PERIOD, MIN_STEP_PERIOD, RunningCounter
 from .experiments import drum
 from .rhythm import BeatClock, EPSILON, FIXED_BRIGHTNESS, MAX_DURATION, MIN_LEAD, SCHEDULE_AHEAD, TAIL
+
+
+RUN_DISTANCE_PRESETS = (400, 800, 1000)
+RUN_DURATION_PRESETS = (120, 180, 300, 600, 1200)
+MIN_RUN_DURATION = 60
+DEFAULT_PACE_S_PER_M = 0.36
+
+
+def estimate_running_duration(distance_m, pace_s_per_m):
+    return min(MAX_DURATION, max(MIN_RUN_DURATION, round(distance_m * pace_s_per_m)))
+
+
+def resolve_running_target(target, duration_s=None, distance_m=None, *, pace_s_per_m=DEFAULT_PACE_S_PER_M):
+    if not isinstance(target, str):
+        raise ValueError("请选择自由跑或定目标跑。")
+    if target == "free":
+        if duration_s is not None or distance_m is not None:
+            raise ValueError("自由跑无需设置时长或距离。")
+        return {"mode": "free", "plan_known": False, "duration_s": None, "distance_m": None,
+                "estimated_duration_s": None}
+    legacy_distance = {f"{distance}m": distance for distance in RUN_DISTANCE_PRESETS}
+    legacy_duration = {f"{duration // 60}min": duration for duration in RUN_DURATION_PRESETS}
+    if target in legacy_distance:
+        distance_m = legacy_distance[target] if distance_m is None else distance_m
+        if distance_m != legacy_distance[target]:
+            raise ValueError("请选择同一个跑步距离。")
+    elif target in legacy_duration:
+        duration_s = legacy_duration[target] if duration_s is None else duration_s
+    elif target != "planned":
+        raise ValueError("请选择自由跑或定目标跑。")
+    if distance_m is not None and (type(distance_m) is not int or distance_m not in RUN_DISTANCE_PRESETS):
+        raise ValueError("请选择 400、800 或 1000 米。")
+    estimated = estimate_running_duration(distance_m, pace_s_per_m) if distance_m is not None else None
+    duration_s = estimated if duration_s is None else duration_s
+    if type(duration_s) is not int or not MIN_RUN_DURATION <= duration_s <= MAX_DURATION:
+        raise ValueError("跑步目标时长须在 1 至 60 分钟之间。")
+    return {"mode": "planned", "plan_known": True, "duration_s": duration_s, "distance_m": distance_m,
+            "estimated_duration_s": estimated}
 from .song import PHRASE, SONG, pitched_note
 
 
@@ -94,7 +132,7 @@ def recorded_steps(samples):
             spans.append(span)
         now = sample.device_s + offset
         if now > MAX_DURATION:
-            raise ValueError("编曲台支持 10 分钟以内的记录（含断流休止）。")
+            raise ValueError(f"编曲台支持 {MAX_DURATION // 60} 分钟以内的记录（含断流休止）。")
         span["samples"] += 1
         span["end_s"] = now
         previous = sample

@@ -20,7 +20,7 @@ FIXED_BRIGHTNESS = 0.5
 GYRO_ANCHORS = (100, 300)
 SCHEDULE_AHEAD = 0.10
 MIN_LEAD = 0.04
-MAX_DURATION = 600
+MAX_DURATION = 3600
 TAIL = 0.22
 EPSILON = 1e-9
 PHASE_LIMIT = 0.09
@@ -133,8 +133,9 @@ class RhythmReplay:
     """
 
     def __init__(self, *, clock=BeatClock, interval_window=3, guard=False, experiments=False, guidance=False,
-                 initial_reference=None):
+                 initial_reference=None, max_duration_s=MAX_DURATION):
         self.counter = new_counter()
+        self.max_duration_s = max_duration_s
         self.max_gap = self.counter.landings.config.max_gap_s
         self.clocks = {
             "motion": clock(),
@@ -257,8 +258,8 @@ class RhythmReplay:
         if self.finished:
             raise RuntimeError("cannot push a finished replay")
         self.now = self.advance_time(sample)
-        if self.now > MAX_DURATION:
-            raise ValueError("第一期支持 10 分钟以内的记录（含断流休止）。")
+        if self.max_duration_s is not None and self.now > self.max_duration_s:
+            raise ValueError(f"支持 {self.max_duration_s / 60:g} 分钟以内的记录（含断流休止）。")
         self.previous = sample
         span = self.spans[-1]
         span["end_s"] = self.now

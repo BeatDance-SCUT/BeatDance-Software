@@ -130,28 +130,205 @@ const sportWear = element("sport-wear");
 const cueButton = element<HTMLButtonElement>("motion-cue");
 const selectedSport = () => sportField.value as Sport;
 const targetField = element<HTMLFieldSetElement>("rhythm-target");
-const targetChoices = element("target-choices");
-const targets = {running: [["400m", "400 米（约 100 秒）"], ["3min", "3 分钟"], ["5min", "5 分钟"]],
-  "jump-rope": [["100", "100 跳"], ["200", "200 跳"], ["300", "300 跳"]]};
-let target = "free";
+const jumpTarget = element("jump-target");
+const jumpPlan = element("jump-plan");
+const jumpOpen = element<HTMLButtonElement>("jump-open");
+const jumpPlanned = element<HTMLButtonElement>("jump-planned");
+const jumpCount = element<HTMLInputElement>("jump-count");
+const jumpDuration = element<HTMLInputElement>("jump-duration");
+const jumpEstimate = element("jump-estimate");
+const runningTarget = element("running-target");
+const runningPlan = element("running-plan");
+const runOpen = element<HTMLButtonElement>("run-open");
+const runPlanned = element<HTMLButtonElement>("run-planned");
+const runMinutes = element<HTMLInputElement>("run-minutes");
+const runSeconds = element<HTMLInputElement>("run-seconds");
+const runEstimate = element("run-estimate");
+const defaultEstimates: Record<number, number> = {400: 144, 800: 288, 1000: 360};
+let estimates = defaultEstimates;
+let estimateSource = "default";
+let estimateRequest = 0;
+let plannedRun = false;
+let distance: number | undefined;
+let durationOverride = false;
+let plannedJump = false;
+let jumpCadence = 150;
+let jumpCadenceSource = "default";
+let jumpEstimateRequest = 0;
+let jumpCountOverride = false;
 styleField.replaceChildren(...Object.entries(runningStyles).map(([key, title]) => new Option(title, key)));
+
+function setRunDuration(seconds: number) {
+  runMinutes.value = String(Math.floor(seconds / 60));
+  runSeconds.value = String(seconds % 60);
+}
+
+function updateRunPresets() {
+  const seconds = runMinutes.valueAsNumber * 60 + runSeconds.valueAsNumber;
+  for (const [duration, button] of timePresets) {
+    button.setAttribute("aria-pressed", String(distance === undefined && seconds === duration));
+  }
+  for (const [meters, button] of distancePresets) {
+    button.setAttribute("aria-pressed", String(distance === meters));
+  }
+  runEstimate.hidden = distance === undefined;
+  if (distance !== undefined) {
+    const source = estimateSource === "personal" ? "按近期个人配速" : "按默认配速";
+    runEstimate.textContent = source + "估计 " + timeLabel(estimates[distance]) + "，可调整目标时长。";
+  }
+}
+
+function presetButtons(id: string, presets: number[], label: (n: number) => string, choose: (n: number) => void) {
+  const buttons = presets.map(n => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label(n);
+    button.onclick = () => choose(n);
+    return [n, button] as const;
+  });
+  element(id).replaceChildren(...buttons.map(([, button]) => button));
+  return buttons;
+}
+
+function jumpCountEstimate(seconds: number) {
+  return Math.max(30, Math.min(2000, Math.round(seconds * jumpCadence / 60)));
+}
+
+function updateJumpPresets() {
+  const duration = jumpDuration.valueAsNumber;
+  const timed = Number.isFinite(duration) && jumpDuration.checkValidity();
+  const estimate = timed ? jumpCountEstimate(duration) : undefined;
+  if (estimate !== undefined && !jumpCountOverride) jumpCount.value = String(estimate);
+  for (const [count, button] of jumpCountPresets) {
+    button.setAttribute("aria-pressed", String(!jumpDuration.value && jumpCount.valueAsNumber === count));
+  }
+  for (const [seconds, button] of jumpTimePresets) {
+    button.setAttribute("aria-pressed", String(timed && duration === seconds));
+    button.title = "估计 " + jumpCountEstimate(seconds) + " 跳";
+  }
+  jumpEstimate.hidden = estimate === undefined;
+  jumpEstimate.textContent = estimate === undefined ? "" :
+    (jumpCadenceSource === "personal" ? "按近期个人跳频" : "按默认跳频") + "估计 " + estimate + " 跳，可调整目标跳数。";
+}
+
+const jumpCountPresets = presetButtons("jump-count-presets", [100, 200, 300, 500], n => n + " 跳", n => {
+  jumpDuration.value = "";
+  jumpCount.value = String(n);
+  jumpCountOverride = false;
+  updateJumpPresets();
+});
+const jumpTimePresets = presetButtons("jump-time-presets", [60, 120, 180], n => n / 60 + " 分钟", n => {
+  jumpDuration.value = String(n);
+  jumpCountOverride = false;
+  updateJumpPresets();
+});
+
+function setJumpMode(planned: boolean) {
+  plannedJump = planned;
+  jumpOpen.setAttribute("aria-pressed", String(!planned));
+  jumpPlanned.setAttribute("aria-pressed", String(planned));
+  jumpPlan.hidden = !planned;
+  const revision = ++jumpEstimateRequest;
+  if (planned) {
+    updateJumpPresets();
+    void request<{cadence_jpm: number; source: string}>("/api/live/jump-targets").then(result => {
+      if (revision !== jumpEstimateRequest) return;
+      jumpCadence = result.cadence_jpm;
+      jumpCadenceSource = result.source;
+      updateJumpPresets();
+    }).catch(() => {});
+  }
+}
+
+jumpOpen.onclick = () => setJumpMode(false);
+jumpPlanned.onclick = () => setJumpMode(true);
+jumpCount.oninput = () => {
+  jumpCountOverride = true;
+  updateJumpPresets();
+};
+jumpDuration.oninput = () => {
+  jumpCountOverride = false;
+  updateJumpPresets();
+};
+
+const timePresets = presetButtons("run-time-presets", [120, 180, 300, 600, 1200], n => n / 60 + " 分钟", n => {
+  distance = undefined;
+  durationOverride = true;
+  setRunDuration(n);
+  updateRunPresets();
+});
+const distancePresets = presetButtons("run-distance-presets", [400, 800, 1000], n => n + " 米", n => {
+  distance = n;
+  durationOverride = false;
+  setRunDuration(estimates[n]);
+  updateRunPresets();
+});
+
+function setRunMode(planned: boolean) {
+  plannedRun = planned;
+  runOpen.setAttribute("aria-pressed", String(!planned));
+  runPlanned.setAttribute("aria-pressed", String(planned));
+  runningPlan.hidden = !planned;
+  const revision = ++estimateRequest;
+  if (planned) {
+    updateRunPresets();
+    void request<{estimates: Record<number, number>; source: string}>("/api/live/running-targets").then(result => {
+      if (revision !== estimateRequest) return;
+      estimates = result.estimates;
+      estimateSource = result.source;
+      for (const [meters, button] of distancePresets) {
+        button.title = "估计 " + timeLabel(estimates[meters]);
+      }
+      if (distance !== undefined && !durationOverride) setRunDuration(estimates[distance]);
+      updateRunPresets();
+    }).catch(() => {});
+  }
+}
+
+runOpen.onclick = () => setRunMode(false);
+runPlanned.onclick = () => setRunMode(true);
+runMinutes.oninput = runSeconds.oninput = () => {
+  durationOverride = true;
+  updateRunPresets();
+};
+
+function targetPayload() {
+  if (selectedSport() !== "running") {
+    if (!plannedJump) return {rhythm_target: "free"};
+    if (!jumpDuration.checkValidity()) throw new Error("换算时长须为 30 至 1800 秒之间的整数。");
+    const timed = !!jumpDuration.value;
+    const useCount = !timed || jumpCountOverride;
+    if (useCount && !jumpCount.checkValidity()) throw new Error("目标跳数须为 30 至 2000 之间的整数。");
+    return {rhythm_target: "planned", plan_jump_count: useCount ? jumpCount.valueAsNumber : undefined,
+      plan_duration_s: timed ? jumpDuration.valueAsNumber : undefined};
+  }
+  if (!plannedRun) return {rhythm_target: "free"};
+  const minutes = runMinutes.valueAsNumber;
+  const seconds = runSeconds.valueAsNumber;
+  const length = minutes * 60 + seconds;
+  if (!runMinutes.checkValidity() || !runSeconds.checkValidity() || !Number.isInteger(length) || length < 60 || length > 3600) {
+    throw new Error("跑步目标时长须在 1 至 60 分钟之间。");
+  }
+  return {rhythm_target: "planned", distance_m: distance,
+    plan_duration_s: distance === undefined || durationOverride ? length : undefined};
+}
 
 function sportDisplay(sport = selectedSport()) {
   const running = sport === "running";
   if (targetField.dataset.sport !== sport) {
     targetField.dataset.sport = sport;
-    target = "free";
-    targetChoices.replaceChildren(...[["free", "自由"], ...targets[sport]].map(([key, label]) => {
-      const option = document.createElement("button");
-      option.type = "button";
-      option.textContent = label;
-      option.setAttribute("aria-pressed", String(key === target));
-      option.onclick = () => {
-        target = key;
-        for (const sibling of targetChoices.children) sibling.setAttribute("aria-pressed", String(sibling === option));
-      };
-      return option;
-    }));
+    jumpTarget.hidden = running;
+    runningTarget.hidden = !running;
+    jumpDuration.value = "";
+    jumpCount.value = "200";
+    jumpCountOverride = false;
+    setJumpMode(false);
+    distance = undefined;
+    durationOverride = false;
+    estimates = defaultEstimates;
+    estimateSource = "default";
+    setRunDuration(180);
+    setRunMode(false);
   }
   if (primer.dataset.sport !== sport) {
     primer.dataset.sport = sport;
@@ -482,8 +659,10 @@ function update(next: Status) {
     const rhythmDetail = element("rhythm-detail");
     const prior = next.personal_rhythm?.prior_median;
     const shift = next.personal_rhythm?.today_offset;
+    const source = next.personal_rhythm?.prior_source;
+    const reference = source === "running-default" ? "默认巡航参考" : source === "cohort" ? "同组巡航参考" : "个人巡航参考";
     rhythmDetail.hidden = prior == null;
-    rhythmDetail.textContent = prior == null ? "" : "个人巡航参考 " + prior.toFixed(1) + " " + sports[sport].unit
+    rhythmDetail.textContent = prior == null ? "" : reference + " " + prior.toFixed(1) + " " + sports[sport].unit
       + (shift == null ? "" : " · 今日偏移 " + (shift > 0 ? "+" : "") + shift.toFixed(1) + " " + sports[sport].unit);
     stage.dataset.state = phase;
     stage.dataset.guide = reliable ? "active" : "listening";
@@ -634,7 +813,7 @@ async function listenDefault() {
 async function startMotion() {
   await profileLoad;
   startKey ??= crypto.randomUUID();
-  const result = await send("start", {id: startKey, mode: modeField.value, rhythm_target: target,
+  const result = await send("start", {id: startKey, mode: modeField.value, ...targetPayload(),
     ...(selectedSport() === "running" ? {preset: styleField.value} : instrument.selection())});
   startKey = undefined;
   update(result);

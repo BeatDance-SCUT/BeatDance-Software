@@ -428,7 +428,7 @@ class UDPReceiver:
                         try:
                             span = None if self._capture_mode == "running" else self._counter.waveform.span
                             self._rhythm_capture.packet(clock.segment, record["time"], pc_time, update,
-                                                        detector_span=span)
+                                                        detector_span=span, axes=tuple(record[key] for key in FLAT_AXES))
                         except (ValueError, ArithmeticError) as exc:
                             self._rhythm_error = str(exc)
 

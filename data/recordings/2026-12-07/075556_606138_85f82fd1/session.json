@@ -22,7 +22,7 @@
     "gy",
     "gz"
   ],
-  "capture_mode": "jump-rope",
+  "capture_mode": "running",
   "units": {
     "pc_time": "Unix seconds (PC wall clock)",
     "t_ms": "device uint32 milliseconds",
@@ -35,7 +35,7 @@
   "owner": "10.101.96.253",
   "labels": {
     "participant": "",
-    "activity": "jump-rope",
+    "activity": "running",
     "notes": "佩戴：\n"
   },
   "sequence_policy": "First device+sender IP only; duplicates/reordering excluded. Backward counters after 2 s silence start a new segment.",

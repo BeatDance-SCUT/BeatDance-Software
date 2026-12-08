@@ -1,0 +1,188 @@
+[
+  {
+    "check": "400m-support-probe",
+    "plan_known": true,
+    "length": 60,
+    "observation_length": 90,
+    "support": 0.4784472629329216,
+    "reliability": 0.12062013112859009,
+    "start": [
+      170.28227181844832,
+      168.8229552931454,
+      170.0384765730661,
+      169.2586652229114,
+      168.6753713700691
+    ],
+    "terminal": 166.5559832587395,
+    "gru_minus_ewma_max": 0.003758410302566517,
+    "open_replay_mae": null
+  },
+  {
+    "check": "400m-support-probe",
+    "plan_known": true,
+    "length": 90,
+    "observation_length": 120,
+    "support": 1.0,
+    "reliability": 0.7173777389847646,
+    "start": [
+      171.05061059016205,
+      169.59129406485914,
+      170.80681534477984,
+      170.02700399462512,
+      169.44371014178282
+    ],
+    "terminal": 166.41798729724883,
+    "gru_minus_ewma_max": 0.0356101207483448,
+    "open_replay_mae": null
+  },
+  {
+    "check": "400m-support-probe",
+    "plan_known": true,
+    "length": 120,
+    "observation_length": 150,
+    "support": 0.5927050952502227,
+    "reliability": 0.20633924563239303,
+    "start": [
+      170.5392404728563,
+      169.0799239475534,
+      170.2954452274741,
+      169.51563387731937,
+      168.93234002447707
+    ],
+    "terminal": 166.62539808014506,
+    "gru_minus_ewma_max": 0.006877217895180365,
+    "open_replay_mae": null
+  },
+  {
+    "check": "400m-support-probe",
+    "plan_known": true,
+    "length": 180,
+    "observation_length": 210,
+    "support": 0.2835781305488657,
+    "reliability": 0.03000566170027111,
+    "start": [
+      169.55217617388362,
+      168.0928596485807,
+      169.3083809285014,
+      168.5285695783467,
+      167.9452757255044
+    ],
+    "terminal": 166.1095548625383,
+    "gru_minus_ewma_max": 0.0010691682709591532,
+    "open_replay_mae": null
+  },
+  {
+    "check": "400m-support-probe",
+    "plan_known": true,
+    "length": 600,
+    "observation_length": 630,
+    "support": 0.03176757817853847,
+    "reliability": 2.2568425984975885e-05,
+    "start": [
+      166.6249835433188,
+      165.16566701801588,
+      166.38118829793657,
+      165.60137694778186,
+      165.01808309493956
+    ],
+    "terminal": 163.3027766688921,
+    "gru_minus_ewma_max": 1.0879983847189578e-06,
+    "open_replay_mae": null
+  },
+  {
+    "check": "400m-support-probe",
+    "plan_known": true,
+    "length": 1800,
+    "observation_length": 1830,
+    "support": 0.00431013543504295,
+    "reliability": 1.0086606817302676e-08,
+    "start": [
+      165.823910639164,
+      164.3645941138611,
+      165.5801153937818,
+      164.80030404362708,
+      164.21701019078478
+    ],
+    "terminal": 162.45504154803933,
+    "gru_minus_ewma_max": 4.5938008952361997e-10,
+    "open_replay_mae": null
+  },
+  {
+    "check": "400m-support-probe",
+    "plan_known": true,
+    "length": 3600,
+    "observation_length": 3630,
+    "support": 0.0012222601490819015,
+    "reliability": 6.746186087580124e-11,
+    "start": [
+      165.71869237308627,
+      164.25937584778336,
+      165.47489712770405,
+      164.69508577754934,
+      164.11179192470703
+    ],
+    "terminal": 162.34269841704378,
+    "gru_minus_ewma_max": 2.8421709430404007e-12,
+    "open_replay_mae": null
+  },
+  {
+    "check": "400m-support-probe",
+    "plan_known": false,
+    "length": null,
+    "observation_length": 120,
+    "support": 0.0,
+    "reliability": 0.0,
+    "start": [
+      171.05061059016205,
+      169.59129406485914,
+      170.80681534477984,
+      170.02700399462512,
+      169.44371014178282
+    ],
+    "terminal": 167.67167314471607,
+    "gru_minus_ewma_max": 0.0,
+    "open_replay_mae": 2.7138924704391467
+  },
+  {
+    "check": "400m-support-probe",
+    "plan_known": false,
+    "length": null,
+    "observation_length": 3630,
+    "support": 0.0,
+    "reliability": 0.0,
+    "start": [
+      171.05061059016205,
+      169.59129406485914,
+      170.80681534477984,
+      170.02700399462512,
+      169.44371014178282
+    ],
+    "terminal": 167.67167314471607,
+    "gru_minus_ewma_max": 0.0,
+    "open_replay_mae": 2.7138924704391467
+  },
+  {
+    "check": "synthetic-interpolation",
+    "plan_known": true,
+    "length": 60,
+    "terminal": 152.38936174348942
+  },
+  {
+    "check": "synthetic-interpolation",
+    "plan_known": true,
+    "length": 90,
+    "terminal": 157.4427475245454
+  },
+  {
+    "check": "synthetic-interpolation",
+    "plan_known": true,
+    "length": 120,
+    "terminal": 162.5572524754546
+  },
+  {
+    "check": "synthetic-interpolation",
+    "plan_known": true,
+    "length": 180,
+    "terminal": 167.61063825651058
+  }
+]
