@@ -1,0 +1,9 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "beatdance-studio",
+  "main": "src/index.mjs",
+  "compatibility_date": "2026-09-04",
+  "d1_databases": [{"binding":"DB","database_name":"beatdance-studio","database_id":"00000000-0000-4000-8000-000000000000"}],
+  "r2_buckets": [{"binding":"BLOBS","bucket_name":"beatdance-studio-private"}],
+  "ratelimits": [{"name":"AUTH_LIMIT","namespace_id":"1001","simple":{"limit":10,"period":60}}]
+}

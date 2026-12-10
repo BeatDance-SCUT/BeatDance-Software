@@ -1,0 +1,11 @@
+.gradle/
+.tools/
+**/build/
+**/.wrangler/
+**/node_modules/
+**/__pycache__/
+local.properties
+**/.dev.vars*
+worker/wrangler.production.json
+worker/.deploy-secrets.json
+delivery/

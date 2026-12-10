@@ -1,0 +1,130 @@
+.portrait-copy > .folio-mark {
+  grid-row: 1 / span 3;
+  align-self: start;
+}
+
+.portrait-copy > :is(h1, p, .button-row) {
+  grid-column: 2;
+  min-width: 0;
+}
+
+.portrait-copy > .button-row {
+  align-items: center;
+}
+
+.portrait-page :is(.rhythm-compare, .rhythm-heading) > *,
+.portrait-page .form-row label {
+  min-width: 0;
+}
+
+.portrait-page :is(select, input, .rhythm-table) {
+  max-inline-size: 100%;
+}
+
+.portrait-page .compare-readouts dd {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 620px) {
+  .portrait-hero {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+  }
+
+  .portrait-print {
+    position: absolute;
+    inset: 0 -5% 0 60%;
+    opacity: .28;
+  }
+
+  .portrait-copy {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: .4rem;
+    padding: clamp(.95rem, 4vw, 1.4rem);
+  }
+
+  .portrait-copy > .folio-mark {
+    grid-row: auto;
+    width: 30px;
+    height: 25px;
+  }
+
+  .portrait-copy > :is(h1, p, .button-row) {
+    grid-column: 1;
+  }
+
+  .portrait-copy h1 {
+    font-size: clamp(1.6rem, 6.8vw, 2.35rem);
+    letter-spacing: -.055em;
+  }
+
+  .portrait-copy p {
+    max-width: 31ch;
+    margin: 0;
+    font-size: .875rem;
+    line-height: 1.5;
+  }
+
+  .portrait-copy .button-row {
+    gap: .4rem .7rem;
+  }
+
+  .portrait-copy .movement-link {
+    font-size: .875rem;
+  }
+
+  .rhythm-filter-top {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  }
+
+  .rhythm-filter-top .segmented {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    min-width: 0;
+  }
+
+  .rhythm-filter-top .period-tabs {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .rhythm-filter-top .segmented button {
+    min-width: 0;
+    padding-inline: .35rem;
+    white-space: nowrap;
+    font-size: .875rem;
+  }
+
+  .rhythm-dates:not([hidden]) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .rhythm-dates button {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+
+  .rhythm-dates input {
+    min-inline-size: 0;
+    padding-inline: .45rem;
+  }
+
+  .portrait-page .compare-readouts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .portrait-page .rhythm-compare {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 480px) {
+  .rhythm-filter-top {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .portrait-page #compare-panel .rhythm-heading > .form-row {
+    width: 100%;
+  }
+}
