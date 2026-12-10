@@ -12,13 +12,13 @@ from statistics import median
 import numpy as np
 
 from beatdance.counting import algorithm_metadata
+from beatdance.evaluation import evaluate_events
 from beatdance.personal_rhythm import Action, RoundPlan, utc_time
 from beatdance.recordings import load_raw_csv
 from beatdance.rhythm_baseline import start_round
 from beatdance.rhythm_capture import ROUND_FILE, load_rounds, replay_round, write_baseline, write_json, write_round
 from beatdance.running_steps import MAX_GAP_SECONDS
-from infra.evaluation import evaluate_events
-from infra.rhythm_report import evaluate
+from .rhythm_report import evaluate
 
 
 def _day(value):

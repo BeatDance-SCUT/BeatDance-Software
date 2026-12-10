@@ -19,7 +19,7 @@ from beatdance.personal_rhythm import Action, ActiveRound, Point, RoundPlan, Rou
 from beatdance.rhythm_capture import load_rounds, write_json, write_round
 from beatdance.rhythm_fpca import FunctionalBaseline, RUNNING_FPCA_VERSION, duration_kernel, fit_running_fpca
 from beatdance.rhythm_online import GRUForecast, RunningEWMA, RunningGRUForecast, _network, _running_context, _running_features, _standardize
-from beatdance.studio.__main__ import StudioServer
+from beatdance.studio.server import StudioServer
 from beatdance.studio.journal import encode
 from beatdance.studio.live_rhythm import LiveRhythm, target_lengths
 from beatdance.studio.rhythm import MAX_DURATION, MotionSample, RhythmReplay

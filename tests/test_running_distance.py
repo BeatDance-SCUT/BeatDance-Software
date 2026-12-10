@@ -11,7 +11,7 @@ from beatdance.running_distance import (
     replay_imu, replay_intervals, replay_steps,
 )
 from beatdance.running_steps import RunningCounter
-from beatdance.studio.__main__ import StudioServer
+from beatdance.studio.server import StudioServer
 from beatdance.studio.accounts import ADMIN
 from beatdance.studio.guidance import MODE
 from beatdance.studio.journal import encode

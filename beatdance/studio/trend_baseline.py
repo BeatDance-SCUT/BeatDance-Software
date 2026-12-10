@@ -5,11 +5,11 @@ from dataclasses import asdict
 from functools import lru_cache
 from itertools import groupby
 from math import ceil
-from pathlib import Path
 from statistics import median, quantiles
 
 import numpy as np
 
+from ..paths import MODELS_ROOT
 from ..personal_rhythm import HORIZONS, JUMP_START, JUMP_WINDOW, RoundPlan, WINDOW_S, jump_baseline_at, utc_time
 from ..rhythm_fpca import FunctionalBaseline, JumpFPCA, RunningFPCA, fit_jump_fpca, fit_running_fpca, jump_plan
 from ..rhythm_online import GRUForecast, JumpEWMA, JumpGRUForecast, RunningEWMA, RunningGRUForecast
@@ -18,7 +18,7 @@ from .rhythm import MAX_DURATION
 GRID = tuple(i / 20 for i in range(21))
 MIN_EFFECTIVE = {"running": 25., "jump-rope": 15.}
 PHASES = {"start": slice(0, 5), "cruise": slice(5, 16), "finish": slice(16, 21)}
-MODEL_DIR = Path(__file__).resolve().parents[2] / "models" / "running_400m_fpca_gru"
+MODEL_DIR = MODELS_ROOT / "running_400m_fpca_gru"
 RUNNING_MODEL_DIR = MODEL_DIR.with_name("running_twostage_gru")
 JUMP_MODEL_DIR = MODEL_DIR.with_name("jumprope_twostage_gru")
 

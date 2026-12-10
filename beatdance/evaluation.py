@@ -2,7 +2,7 @@
 
 import math
 
-from .store import number
+from .validation import number
 
 
 def merge_intervals(intervals):

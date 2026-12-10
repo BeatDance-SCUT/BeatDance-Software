@@ -3,8 +3,7 @@
 from bisect import bisect_left
 from statistics import median
 
-from infra.evaluation import evaluate_events
-
+from ..evaluation import evaluate_events
 from .continuous import CONTINUOUS_VERSIONS, VERSION
 from .guidance import signed_phase
 from .works import active_beats

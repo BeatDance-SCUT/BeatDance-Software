@@ -6,10 +6,9 @@ from hashlib import sha256
 from io import BytesIO
 from math import cos, sin, tau
 from pathlib import Path
-from infra.store import read_json
 
-from infra.store import Store
-
+from ..capture_store import CaptureStore, read_json
+from ..paths import DATA_ROOT
 from ..recordings import load_raw_csv
 from .continuous import VERSION as CONTINUOUS_VERSION
 from .experiments import ROPE_CANDIDATES
@@ -71,7 +70,7 @@ DEMOS = (DEMO, CONTINUOUS_DEMO, GUIDE_DEMO, STOP_DEMO, RUN_DEMO)
 
 
 def guidance_marks():
-    return read_json(Path(__file__).resolve().parents[2] / "data/examples/rope_guidance/marks.json")
+    return read_json(DATA_ROOT / "examples" / "rope_guidance" / "marks.json")
 
 
 def guidance_demo_samples():
@@ -144,7 +143,7 @@ def continuous_demo_samples():
 
 class Materials:
     def __init__(self, root):
-        self.store = Store(root)
+        self.store = CaptureStore(root)
 
     def captures(self):
         captures = {item["key"]: item for item in self.store.captures()}

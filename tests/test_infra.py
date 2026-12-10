@@ -17,10 +17,11 @@ import pandas as pd
 
 from beatdance.paths import PROJECT_ROOT
 from beatdance.counting import detect
-from infra.demo import install_demo, synthetic_fixture
-from infra.evaluation import evaluate_events
-from infra.experiments import BusyError, ExperimentConfig, ExperimentJob, export_run
-from infra.store import Store, read_json, validate_capture, write_json
+from beatdance.workbench.demo import install_demo, synthetic_fixture
+from beatdance.evaluation import evaluate_events
+from beatdance.workbench.experiments import BusyError, ExperimentConfig, ExperimentJob, export_run
+from beatdance.capture_store import read_json, validate_capture, write_json
+from beatdance.workbench.store import Store
 
 
 class InfraCase(unittest.TestCase):
@@ -205,7 +206,7 @@ class ExperimentTests(InfraCase):
         def cancel_after_one(*args, **kwargs):
             job.cancel()
             return original(*args, **kwargs)
-        with patch("infra.experiments.detect", side_effect=cancel_after_one):
+        with patch("beatdance.workbench.experiments.detect", side_effect=cancel_after_one):
             result = job.run()
         self.assertEqual(result["status"], "cancelled")
         self.assertEqual(result["completed"], 1)
@@ -234,7 +235,7 @@ class ExperimentTests(InfraCase):
 
     def test_cli_uses_same_runner(self):
         _, _, dataset = self.demo()
-        result = subprocess.run([sys.executable, "-m", "infra.experiments", "--root", str(self.store.root),
+        result = subprocess.run([sys.executable, "-m", "beatdance.workbench.experiments", "--root", str(self.store.root),
                                  "run", "--dataset", dataset["id"]], cwd=PROJECT_ROOT,
                                 capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)

@@ -11,9 +11,9 @@ import pandas as pd
 
 from beatdance.paths import PROJECT_ROOT
 from beatdance.counting import detect
-from infra.demo import install_demo
-from infra.store import Store
-from infra.video_review import build_review_html, build_comparison_review_html
+from beatdance.workbench.demo import install_demo
+from beatdance.workbench.store import Store
+from beatdance.workbench.video_review import build_review_html, build_comparison_review_html
 
 
 class VideoReviewTests(unittest.TestCase):
@@ -38,8 +38,8 @@ class VideoReviewTests(unittest.TestCase):
             build_review_html(frame, self.key, hashes["raw_sha256"], 99)
 
     def test_saved_comparison_payload_and_video_entry(self):
-        from infra.experiments import ExperimentConfig, ExperimentJob
-        from infra.counting_lab import load_comparison
+        from beatdance.workbench.experiments import ExperimentConfig, ExperimentJob
+        from beatdance.workbench.counting_lab import load_comparison
         from streamlit.testing.v1 import AppTest
         dataset = self.store.list_objects("dataset")[0]
         ids = []

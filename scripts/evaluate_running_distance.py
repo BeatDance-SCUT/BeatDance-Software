@@ -9,12 +9,12 @@ from pathlib import Path
 from statistics import mean
 
 from beatdance.counting import AXES
+from beatdance.paths import DATA_ROOT
 from beatdance.recordings import load_raw_csv
 from beatdance.running_distance import RunningDistanceEstimator, StepEvent, fit_calibration, replay_imu, replay_steps
 from beatdance.running_steps import RunningCounter
 
 
-DATA = Path(__file__).resolve().parents[1] / "data"
 CAPTURES = ("2026-11-16/100706_068655_e52fae57", "2026-12-04/36c157f636af4557b02c43b59275c7eb")
 
 
@@ -88,10 +88,10 @@ def smoke(path):
 
 def main():
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument("--archive", type=Path, default=DATA / "running_400m")
+    parser.add_argument("--archive", type=Path, default=DATA_ROOT / "running_400m")
     parser.add_argument("--raw", type=Path, action="append", help="Override the default captures. Repeat for each CSV.")
     args = parser.parse_args()
-    captures = args.raw or [DATA / "recordings" / key / "imu_raw.csv" for key in CAPTURES]
+    captures = args.raw or [DATA_ROOT / "recordings" / key / "imu_raw.csv" for key in CAPTURES]
     print(json.dumps({"archive": benchmark(args.archive), "raw_smoke": [smoke(path) for path in captures]},
                      indent=2, ensure_ascii=False, allow_nan=False))
 

@@ -5,7 +5,7 @@ from dataclasses import asdict
 import json
 from pathlib import Path
 
-from beatdance.paths import PROJECT_ROOT
+from beatdance.paths import DATA_ROOT, MODELS_ROOT
 from beatdance.personal_rhythm import utc_time
 from beatdance.rhythm_baseline import start_round
 from beatdance.rhythm_capture import load_rounds
@@ -13,8 +13,8 @@ from beatdance.rhythm_fpca import FunctionalBaseline
 from beatdance.rhythm_online import GRUForecast, issues
 
 
-DATASET = PROJECT_ROOT / "data" / "running_400m" / "rhythm_archive"
-MODEL_DIR = PROJECT_ROOT / "models" / "running_400m_fpca_gru"
+DATASET = DATA_ROOT / "running_400m" / "rhythm_archive"
+MODEL_DIR = MODELS_ROOT / "running_400m_fpca_gru"
 
 
 def replay(archive, directory, round_id=None, position_s=30):

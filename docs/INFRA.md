@@ -29,13 +29,14 @@
 - `beatdance.counting`：实时和回放共享的 Loss Longer 入口。
 - `beatdance.running_steps`、`beatdance.running_rhythm`：跑步落脚和右臂摆动检测，供 UDP 实时采集与停采回放共用。
 - `beatdance.recordings`：按采集模式生成派生文件，为历史跑步记录提供事件重算。
-- `infra.store`：采集校验／导入、标注版本、数据集快照、路径边界和原子 JSON 写入。
-- `infra.evaluation`：有效区间计算、事件一对一匹配、失败案例与指标。
-- `infra.experiments`：无界面实验执行、任务锁、取消、来源记录、报告与结果包。
-- `infra.demo`：确定性合成六轴输入与人工构造标注。
-- `infra.counting_lab`、`infra.counting_ui`：批量实验、参数扫描、差异复核和报告；复用 ExperimentJob。
-- `infra.workbench`：七个 Streamlit 页面；仅调用公共接口、持有会话内接收器与任务对象。
-- `infra.video_review`、`infra/video_review.html`：单采集模式生成离线分析，多算法模式读取保存产物；共用本地视频对齐、游标与复核记录。
+- `beatdance.capture_store` 负责录制查找、校验、导入和原子 JSON 写入。
+- `beatdance.workbench.store` 管理标注版本、数据集快照和实验目录。
+- `beatdance.evaluation`：有效区间计算、事件一对一匹配、失败案例与指标。
+- `beatdance.workbench.experiments`：无界面实验执行、任务锁、取消、来源记录、报告与结果包。
+- `beatdance.workbench.demo`：确定性合成六轴输入与人工构造标注。
+- `beatdance.workbench.counting_lab`、`beatdance.workbench.counting_ui`：批量实验、参数扫描、差异复核和报告；复用 ExperimentJob。
+- `beatdance.workbench.app`：七个 Streamlit 页面；仅调用公共接口、持有会话内接收器与任务对象。
+- `beatdance.workbench.video_review`、`beatdance/workbench/video_review.html`：单采集模式生成离线分析，多算法模式读取保存产物；共用本地视频对齐、游标与复核记录。
 
 页面和命令行复用同一个 `ExperimentJob`。采集页按模式逐包处理数据。算法实验台和采集视频复核采用 Loss Longer，跑步批次的汇总与事件 CSV 在“数据”页查看。
 
@@ -106,18 +107,18 @@
 
 ```powershell
 # 创建新的合成原始采集、标注和数据集，输出各对象 id
-.\.venv\Scripts\python -m infra.demo
+.\.venv\Scripts\python -m beatdance.workbench.demo
 
 # 将上面的 JSON 配置保存为配置文件，使用已有数据集 id 运行
-.\.venv\Scripts\python -m infra.experiments run --dataset DATASET_ID --config config.json
+.\.venv\Scripts\python -m beatdance.workbench.experiments run --dataset DATASET_ID --config config.json
 
 # 临时数据根目录可放在 --root，位于 run 子命令之前
-.\.venv\Scripts\python -m infra.experiments --root .tmp/demo run --dataset DATASET_ID
+.\.venv\Scripts\python -m beatdance.workbench.experiments --root .tmp/demo run --dataset DATASET_ID
 
 .\.venv\Scripts\python -m unittest discover -s tests -v
 ```
 
-工作台默认使用仓库路径，与启动时当前目录无关。仅测试或独立工作区需要设置 `BEATDANCE_INFRA_ROOT` 来切换完整数据根目录。采集、标注、数据集和实验数据需另外备份。当前根 .gitignore 未单独列出 counting_batches/counting_reviews，不能假设批次与复盘会被自动忽略，提交前应检查 Git 状态。
+工作台默认使用仓库路径。运行测试或使用独立工作区时，可用 `BEATDANCE_INFRA_ROOT` 切换完整数据根目录。采集、标注、数据集和实验数据需另外备份。本机计数批次和复盘报告分别写入 `results/counting_batches/` 和 `results/counting_reviews/`，两者默认由 Git 忽略。
 
 ## 离线计数算法实验台
 

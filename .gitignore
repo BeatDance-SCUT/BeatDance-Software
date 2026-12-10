@@ -20,4 +20,6 @@ Thumbs.db
 /data/annotations/
 /data/datasets/
 /results/experiments/
+/results/counting_batches/
+/results/counting_reviews/
 /data/studio/

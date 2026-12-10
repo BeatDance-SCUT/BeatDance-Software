@@ -116,6 +116,6 @@ columns 记录实际表头；现有 units/sequence_policy 部分文字仍沿用�
 | results/counting_reviews/<id>/ | review.json 保存所选实验与结论；report.html 保存组会报告 |
 | 浏览器导出的复核 JSON | 对齐点、视频基本信息及人工复核；多算法模式还用 review_context 绑定实验、配置与选区 |
 
-候选文件的 threshold_m_s2 是局部升幅门槛，decision_sample_time 是候选判定时刻。复核标记不自动成为评分 Annotation。独立复核 HTML 内嵌波形和标注、不含视频；恢复 JSON 后仍需重新选择本地视频。当前根 .gitignore 未单独列出 counting_batches/counting_reviews，提交前检查状态并另行备份。
+候选文件的 `threshold_m_s2` 是局部升幅门槛，`decision_sample_time` 是候选判定时刻。复核标记需要另行转换为评分标注。独立复核 HTML 内嵌波形和标注，视频通过本地文件选择器载入。恢复 JSON 后需重新选择视频。计数批次及复盘目录默认由 Git 忽略，按需另行备份。
 
 详细参数与复现范围见 [COUNTING_LAB.md](COUNTING_LAB.md)。

@@ -12,7 +12,7 @@ from uuid import uuid4
 import unittest
 
 from beatdance.imu_udp import IMUSample
-from beatdance.studio.__main__ import StudioServer
+from beatdance.studio.server import StudioServer
 from beatdance.studio.accounts import ADMIN
 from beatdance.studio.journal import Journal
 from beatdance.studio.library import backup_library, before_upgrade, stage_library

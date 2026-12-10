@@ -24,7 +24,7 @@
 
 ```powershell
 # 在已有数据集上运行 Loss Longer
-.\.venv\Scripts\python -m infra.counting_lab --root . --dataset DATASET_ID --question "比较计数规则"
+.\.venv\Scripts\python -m beatdance.workbench.counting_lab --root . --dataset DATASET_ID --question "比较计数规则"
 
 # 视频同步逻辑回归
 node --test tests/video_review_browser.test.cjs

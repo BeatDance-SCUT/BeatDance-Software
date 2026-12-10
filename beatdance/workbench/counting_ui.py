@@ -3,10 +3,10 @@ import json
 import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
+from beatdance.capture_store import new_id, read_json, write_json
 from beatdance.counting import DEFAULTS
 from .experiments import ExperimentConfig
 from .counting_lab import BatchJob, load_comparison, paired_cases, summary_rows, overlay, meeting_report
-from .store import read_json, write_json, new_id
 
 
 def counting_page(store):

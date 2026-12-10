@@ -5,7 +5,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
-const template=fs.readFileSync(path.join(__dirname,'../infra/video_review.html'),'utf8');
+const template=fs.readFileSync(path.join(__dirname,'../beatdance/workbench/video_review.html'),'utf8');
 function setup(overrides={}){
  const elements=new Map(), data={schema_version:1,capture_key:'test/capture',raw_sha256:'abc',segment:0,algorithm:{signal:'Magnitude'},low:0,high:20,
  spans:[[[0,1,1,0],[2,3,2,1],[3,1,1,0]],[[7,1,1,0],[8,3,2,1],[20,1,1,0]]]};

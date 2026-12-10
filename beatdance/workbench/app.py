@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+from beatdance.capture_store import read_json
 from beatdance.imu_udp import UDPReceiver
 from beatdance.capture_clock import render_capture_clock
 from beatdance.jump_guidance import CALIBRATION_BEATS
@@ -22,9 +23,10 @@ from beatdance.rhythm_capture import ROUND_FILE, read_round
 from beatdance.counting import ALGORITHM_ID
 from .demo import install_demo
 from .experiments import BusyError, ExperimentConfig, ExperimentJob, export_run
-from .store import Store, read_json
+from .store import Store
 from .video_review import video_review_page
 from .counting_ui import counting_page
+from .widgets import capture_selector
 
 
 PAGES = ("采集", "数据", "标注", "实验", "对比", "视频复核", "算法实验台")
@@ -43,18 +45,6 @@ def stop_capture(receiver):
         notice(f"采集已结束，原始数据与派生分析已保存：{receiver.capture_id}")
     except (OSError, ValueError, KeyError) as exc:
         notice(f"采集已结束，原始 CSV 已保留；派生分析未生成：{exc}")
-
-
-def capture_selector(store, key="capture_choice", closed=True, mode=None):
-    captures = store.captures()
-    if closed:
-        captures = [c for c in captures if c["metadata"].get("status") in ("stopped", "error") and not c["error"]]
-    if mode is not None:
-        captures = [c for c in captures if capture_mode(c["metadata"]) == mode]
-    if not captures:
-        st.info("暂无可用采集。请先采集、导入，或在数据页创建合成示例。")
-        return None
-    return st.selectbox("采集记录", [c["key"] for c in captures], key=key)
 
 
 def time_window(frame, key, preferred=None):

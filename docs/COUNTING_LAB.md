@@ -38,7 +38,7 @@
 每个配置复用现有 ExperimentJob，独立保存到 results/experiments/<id>/，记录数据与标注快照、算法参数、代码来源、事件、评分与失败日志。耗时存入 manifest.timings，不混入确定性评分。批次问题、用途、状态和子实验 ID 存入 results/counting_batches/<id>/；参数清单见 configs.json。生成报告时结论与报告还会独立保存到 results/counting_reviews/<id>/，不会覆盖已有复盘。进程意外退出时批次状态可能仍为 running，应核查各子实验状态，不会自动恢复或重跑。
 
 ```powershell
-.\.venv\Scripts\python -m infra.counting_lab --root . --dataset DATASET_ID --question "检查正式参数"
+.\.venv\Scripts\python -m beatdance.workbench.counting_lab --root . --dataset DATASET_ID --question "检查正式参数"
 ```
 
 ## 后续开发

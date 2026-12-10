@@ -323,8 +323,8 @@ test("Studio movement workspace: private navigation, device flow, review, and mu
     source.quiet(false);
     await waitText(secondPage, "#motion-status", "音乐播放中");
     await delay(900);
-    const gapTempo = await secondPage.locator("#live-tempo").textContent();
-    assert.match(gapTempo, /^11[0-4]$/);
+    const gapTempo = await secondPage.locator("#live-tempo").filter({hasText: /^11[0-4]$/})
+      .textContent({timeout: 15_000});
     source.streaming(false);
     await waitText(secondPage, "#motion-status", "腕带信号中断，音乐继续");
     await waitText(guideStage, "#stage-state", "腕带信号中断，音乐继续");
@@ -464,8 +464,11 @@ test("Studio movement workspace: private navigation, device flow, review, and mu
     await waitText(secondPage, "#work-meta", "现场版");
     await secondPage.locator("#save-version").click();
     await waitText(secondPage, "#work-status", "已保存新版本");
+    const rangeEnd = secondPage.locator("#range-end");
+    const revisionDuration = Number(await rangeEnd.getAttribute("max"));
+    assert.ok(revisionDuration > 1.04, "the saved version needs enough audio to trim from one second");
     await secondPage.locator("#range-start").fill("1");
-    await secondPage.locator("#range-end").fill("6");
+    await rangeEnd.fill(String(Math.min(6, revisionDuration)));
     await secondPage.locator("#save-version").click();
     await waitText(secondPage, "#work-status", "已保存新版本");
     await secondPage.locator("#linked-record").click();

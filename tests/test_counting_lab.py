@@ -8,10 +8,11 @@ import pandas as pd
 from streamlit.testing.v1 import AppTest
 from unittest.mock import patch
 from beatdance.counting import AXES, detect, new_counter
-from infra.store import Store, read_json
-from infra.demo import install_demo
-from infra.experiments import ExperimentConfig, ExperimentJob
-from infra.counting_lab import BatchJob, load_comparison, paired_cases, meeting_report
+from beatdance.capture_store import read_json
+from beatdance.workbench.store import Store
+from beatdance.workbench.demo import install_demo
+from beatdance.workbench.experiments import ExperimentConfig, ExperimentJob
+from beatdance.workbench.counting_lab import BatchJob, load_comparison, paired_cases, meeting_report
 
 class DetectorTests(unittest.TestCase):
     def frame(self, amplitude=1.0):
@@ -90,7 +91,7 @@ class LabTests(unittest.TestCase):
             load_comparison(self.store, [a.snapshot()["id"], b.snapshot()["id"]])
 
     def test_failed_algorithm_does_not_abort_batch(self):
-        from infra import experiments
+        from beatdance.workbench import experiments
         real = experiments.detect
         def broken(records, params):
             if params["weak_score"] == .42:

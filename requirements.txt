@@ -1,6 +1,4 @@
-# 依赖策略：不设版本上限，安装时总是取当前最新稳定版；下限为已验证通过的最低版本。
-# 已验证组合（Python 3.14.7）：numpy 2.5.4 / pandas 3.1.0 / scipy 1.18.1 /
-# matplotlib 3.11.2 / streamlit 1.66.1，12 项回归测试通过。
+# Studio、工作台和本机回归的运行依赖。可选模型训练依赖见 docs/PERSONAL_RHYTHM.md。
 numpy>=2.5.4
 pandas>=3.1.0
 scipy>=1.18.1

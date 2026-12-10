@@ -1,1 +1,1 @@
-"""Local research workbench. No acquisition or jobs start on import."""
+"""Compatibility entry points for workbench command-line tools."""

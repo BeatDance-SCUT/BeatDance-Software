@@ -33,8 +33,9 @@ from pathlib import Path
 import statistics
 import sys
 
-from infra.store import Store, number
 from beatdance.paths import PROJECT_ROOT
+from beatdance.validation import number
+from beatdance.workbench.store import Store
 
 TARGET_FS = 50.0
 FS_TOLERANCE = 0.05

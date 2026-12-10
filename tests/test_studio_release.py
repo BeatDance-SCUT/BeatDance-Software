@@ -4,7 +4,7 @@ import unittest
 from zipfile import ZipFile
 
 from beatdance.paths import PROJECT_ROOT
-from beatdance.studio.__main__ import StudioServer
+from beatdance.studio.server import StudioServer
 from beatdance.studio.maintenance import unpack_backup
 from beatdance.studio.materials import DEFAULT_ALGORITHM
 

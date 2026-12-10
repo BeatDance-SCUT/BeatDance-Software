@@ -5,7 +5,9 @@ from pathlib import Path
 
 import streamlit as st
 
+from beatdance.capture_store import read_json
 from beatdance.counting import ALGORITHM_ID, algorithm_metadata, detect
+from .widgets import capture_selector
 
 
 def build_review_html(frame, capture_key: str, raw_sha256: str, segment: int) -> str:
@@ -28,7 +30,6 @@ def build_review_html(frame, capture_key: str, raw_sha256: str, segment: int) ->
 
 def build_comparison_review_html(runs, selection: int, focus=None) -> str:
     """Use saved experiment traces/labels, without re-running any detector."""
-    from .store import read_json
     from .counting_lab import paired_cases
     import math
     if not runs:
@@ -93,8 +94,6 @@ def comparison_video_page(store):
 
 
 def video_review_page(store) -> None:
-    from .workbench import capture_selector
-
     st.subheader("视频复核")
     mode = st.radio("复核内容", ["Loss Longer 计数复核", "算法实验对比"], horizontal=True)
     if mode == "算法实验对比":

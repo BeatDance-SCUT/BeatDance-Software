@@ -12,6 +12,7 @@ from statistics import mean
 import numpy as np
 
 from beatdance.motion_bounds import MotionBoundsTracker
+from beatdance.paths import DEFAULT_RECORDINGS, RESULTS_ROOT
 from beatdance.personal_rhythm import JUMP_HORIZON, RecentResidual, jump_baseline_at, utc_time
 from beatdance.recordings import load_raw_csv
 from beatdance.rhythm_capture import ROUND_FILE, read_round, write_json
@@ -21,8 +22,7 @@ from beatdance.studio.records import recorded_jump_round, source_events
 from beatdance.studio.sport import legacy_sport
 
 
-ROOT = Path(__file__).resolve().parents[1]
-OUTPUT = ROOT / "results" / "jumprope_twostage_benchmark"
+OUTPUT = RESULTS_ROOT / "jumprope_twostage_benchmark"
 PROBE = "169f66e7a51b4adea183aabc64ae2693"
 METHODS = ("FPCA + GRU", "EWMA-decay", "recent-3", "current-frequency", "two-stage FPCA only")
 
@@ -237,7 +237,7 @@ def run(root, output, feedback, epochs, artifacts=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--recordings", type=Path, default=ROOT / "data" / "recordings")
+    parser.add_argument("--recordings", type=Path, default=DEFAULT_RECORDINGS)
     parser.add_argument("--output", type=Path, default=OUTPUT)
     parser.add_argument("--artifacts", type=Path, help="also export the paired model artifacts to this directory")
     parser.add_argument("--feedback", default="off")

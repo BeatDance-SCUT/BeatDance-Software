@@ -1,15 +1,14 @@
 """Generate publication-grade academic SVG figures for BeatDance midterm defense."""
 
-from pathlib import Path
 from xml.sax.saxutils import escape
 import csv
 import xml.etree.ElementTree as ET
 
+from beatdance.paths import PROJECT_ROOT, RESULTS_ROOT
 from beatdance.studio.running_guide import RunningContinuousGuide
 
-ROOT = Path(__file__).resolve().parents[1]
-FIG_DIR = ROOT / "docs" / "reports" / "figures"
-BENCH_RUN = ROOT / "results" / "running_twostage_benchmark"
+FIG_DIR = PROJECT_ROOT / "docs" / "reports" / "figures"
+BENCH_RUN = RESULTS_ROOT / "running_twostage_benchmark"
 
 PALETTE = {
     "navy": "#1B365D",

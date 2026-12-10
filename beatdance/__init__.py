@@ -1,1 +1,1 @@
-"""BeatDance IMU capture and signal processing."""
+"""BeatDance IMU processing, Studio and experiment workbench."""
