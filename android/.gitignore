@@ -9,3 +9,5 @@ local.properties
 worker/wrangler.production.json
 worker/.deploy-secrets.json
 delivery/
+firmware/BeatDanceWristbandIdf/sdkconfig
+firmware/BeatDanceWristbandIdf/sdkconfig.old

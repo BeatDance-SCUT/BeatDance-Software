@@ -13,13 +13,14 @@ from urllib.request import urlopen
 from uuid import uuid4
 
 from websockets.sync.client import connect
+from firmware_contract import FirmwareCodec, REPLY, build_codec
+from haptic_sim import Motor
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from beatdance.imu_udp import FLAT_AXES
 from beatdance.studio.materials import demo_samples
 
 
-def run(serial):
+def run(serial, library, haptics=False):
     def adb(*arguments):
         return subprocess.check_output(["adb", "-s", serial, *arguments], text=True).strip()
 
@@ -34,7 +35,7 @@ def run(serial):
             if not re.search(rf"udp:{host}:{guest}\b", listing):
                 adb("emu", "redir", "add", f"udp:{host}:{guest}")
                 redirects.append(host)
-        deadline = monotonic() + 15
+        deadline = monotonic() + 30
         while True:
             with urlopen(f"http://127.0.0.1:{port}/json/list", timeout=4) as response:
                 targets = [item for item in json.load(response) if item["type"] == "page"
@@ -60,13 +61,15 @@ def run(serial):
                             raise AssertionError(json.dumps(result, ensure_ascii=False))
                         return result["result"]["result"].get("value")
 
-            client, key = uuid4().hex, uuid4().hex
+            codec = FirmwareCodec(library)
+            motor = Motor(library) if haptics else None
+            key = uuid4().hex
 
             def command(action, **data):
                 params = json.dumps({"client": client, "sport": "jump-rope", **data})
                 return evaluate(f"import('/dist/local.js').then(m => m.request('/api/live/{action}',{params}))")
 
-            deadline = monotonic() + 15
+            deadline = monotonic() + 30
             while True:
                 try:
                     if evaluate("location.protocol === 'http:' && document.readyState === 'complete'"):
@@ -79,48 +82,145 @@ def run(serial):
                 sleep(.2)
             session = evaluate("fetch('/api/session').then(r => r.json()).then(r => r.account.name)")
             assert session == "本机资料库", session
+            client = evaluate("localStorage.getItem('beatdance-android-training-client')")
+            assert client
+
+            def route(path):
+                evaluate(f"history.pushState(null,'',{json.dumps(path)}); dispatchEvent(new PopStateEvent('popstate')); true")
+
+            def wait_for(js, label):
+                deadline = monotonic() + 10
+                while monotonic() < deadline:
+                    try:
+                        if evaluate(js):
+                            return
+                    except AssertionError:
+                        pass  # Navigation briefly destroys the JavaScript context.
+                    sleep(.15)
+                raise AssertionError(label)
+
+            def discover(port, nonce, now, should_reply):
+                udp.settimeout(1.5 if should_reply else .65)
+                udp.sendto(codec.probe(now, nonce), ("127.0.0.1", port))
+                try:
+                    while True:
+                        answer, _ = udp.recvfrom(128)
+                        if not answer.startswith((b"BDH1", b"BDS1")):
+                            break
+                except TimeoutError:
+                    if should_reply:
+                        raise
+                else:
+                    assert should_reply and answer == REPLY + f"{nonce:08x}".encode(), answer
+                    assert codec.reply(now + 10_000, answer)
+
+            route("/")
+            discover(5506, 0x1000, 0, False)
+            assert evaluate("fetch('/api/live/readiness').then(r => r.json()).then(r => r.wristband_online)")
+            route("/live?device")
             command("control", audio_ready=True)
             command("listen", bind="0.0.0.0", port=5005)
-            udp.settimeout(3)
-            udp.sendto(b"BEATDANCE_DISCOVER_V1 1234abcd", ("127.0.0.1", 5506))
-            answer, _ = udp.recvfrom(128)
-            assert answer == b"BEATDANCE_RECEIVER_V1 1234abcd", answer
+            wait_for("!document.getElementById('live-panel')?.hidden && document.visibilityState === 'visible'",
+                     "The training page was not visible for the discovery test.")
+            sleep(.4)
+            discover(5506, 0x2000, 2_000_000, True)
 
             def packet(seq, axes):
-                udp.sendto(json.dumps({"v": 1, "seq": seq, "t_us": seq * 20000,
-                    **dict(zip(FLAT_AXES, axes))}).encode(), ("127.0.0.1", 5505))
+                assert codec.lease.port
+                payload = codec.motion(seq, axes)
+                if motor:
+                    udp.setblocking(False)
+                    try:
+                        while True:
+                            body, _ = udp.recvfrom(128)
+                            motor.receive(body, 1_000_000 + seq * 20000)
+                    except BlockingIOError:
+                        pass
+                    finally:
+                        udp.setblocking(True)
+                    payload = motor.sample(seq, 1_000_000 + seq * 20000, axes)
+                udp.sendto(payload, ("127.0.0.1", 5505))
 
             packet(0, (0, 0, 1, 0, 120, 0))
             deadline = monotonic() + 3
             while not (status := command("control", audio_ready=True))["sources"] and monotonic() < deadline:
                 sleep(.05)
             command("claim", ip=status["sources"][0]["ip"])
-            command("start", id=key, mode="personal-guide")
+            assert command("start", id=key, mode="personal-guide")["id"] == key
+            if motor:
+                assert not command("haptic", id=key, enabled=False)["haptic_enabled"]
+                wait_for("!document.getElementById('haptic-take').disabled && "
+                         "document.getElementById('haptic-take').getAttribute('aria-pressed') === 'false'",
+                         "The new firmware capability and initial haptic state did not reach the training UI.")
+                evaluate("document.getElementById('haptic-take').click(); true")
+                wait_for("document.getElementById('haptic-take').getAttribute('aria-pressed') === 'true'",
+                         "The haptic button did not persist the preference.")
+                assert command("mute", id=key, muted=True)["muted"]
             evaluate(f"BeatDanceAndroid.training('{client}',true,false,0.3)")
-            deadline = monotonic() + 3
+            deadline = monotonic() + 22
             while "isForeground=true" not in adb("shell", "dumpsys", "activity", "services", app):
                 if monotonic() > deadline:
                     raise AssertionError("Training foreground service did not start.")
                 sleep(.1)
             adb("shell", "input", "keyevent", "223")
             try:
+                discover(5505, 0x4000, 4_000_000, True)
                 started = monotonic()
                 for seq, sample in enumerate(islice(demo_samples(), 700), 1):
                     delay = started + seq * .02 - monotonic()
                     if delay > 0:
                         sleep(delay)
                     packet(seq, sample.axes)
+                    if motor and seq == 450:
+                        assert command("pause", id=key)["paused"]
+                    if motor and seq == 470:
+                        assert motor.state.stopped and not motor.state.active
+                        assert not command("resume", id=key)["paused"]
+                    if motor and seq == 350:
+                        state = command("control", audio_ready=True)
+                        assert motor.started and state["haptic_enabled"], (state["guidance"],
+                            state["haptic_enabled"], len(motor.commands), motor.started)
+                        assert not command("mute", id=key, muted=False)["muted"]
+                    if motor and seq == 649:
+                        assert not command("haptic", id=key, enabled=False)["haptic_enabled"]
+                    if motor and seq == 665:
+                        assert command("mute", id=key, muted=True)["muted"]
             finally:
                 adb("shell", "input", "keyevent", "224")
                 adb("shell", "wm", "dismiss-keyguard")
             status = command("control", audio_ready=True)
             assert status["id"] == key and status["packets"] >= 670, status
-            assert command("end", id=key)["saved"] == key
+            if motor:
+                pulse_ids = [beat for beat, _ in motor.started]
+                assert len(pulse_ids) > 5 and len(set(pulse_ids)) == len(pulse_ids), pulse_ids
+                assert not motor.state.active and motor.state.stopped
+                late = motor.lateness
+                print(f"Emulator haptics: {len(pulse_ids)} pulses, {sum(delay <= 1000 for delay in late)} on schedule, "
+                      f"{max(late) / 1000:.1f} ms maximum software delay, no duplicates. "
+                      "Muted, screen-off, pause/resume and independent stop passed.")
+            wait_for("!document.getElementById('end-take').disabled", "The end button never became available.")
+            evaluate("document.getElementById('end-take').click(); true")
+            wait_for(f"location.pathname === '/review' && location.search.includes('{key}')",
+                     "Finishing the training did not open its review.")
+            discover(5505, 0x6000, 6_000_000, False)
+            assert codec.expire(10_010_000)
+            discover(5506, 0xA000, 10_020_000, False)
+            evaluate("location.assign('/'); true")
+            wait_for("document.getElementById('home-wristband')?.hidden === false",
+                     "The idle wristband was not visible on the home page.")
+            route("/live?device")
+            sleep(.4)
+            discover(5506, 0xC000, 12_020_000, True)
             counts = evaluate(f"fetch('/api/takes/{key}').then(r => r.json()).then(t => ({{events:t.events.length, "
-                              "audio:t.receipts.filter(r => r.kind === 'scheduled').length}))")
+                              "audio:t.receipts.filter(r => r.kind === 'scheduled').length,"
+                              "muted:t.events.filter(e=>e.kind==='mute' && e.muted).length,"
+                              "hapticPlans:t.events.filter(e=>e.haptic_plan).length}))")
             assert counts["audio"] > 0, counts
-            print(f"Emulator discovery reply, foreground service, {status['packets']} samples during sleep, "
-                  f"{counts['audio']} audio scheduling receipts and saved take passed.")
+            if motor:
+                assert counts["muted"] == 2 and counts["hapticPlans"] >= len(motor.started)
+                assert any(beat for beat, _ in motor.stopped)
+            print(f"Emulator idle discovery, 50 Hz preview, keepalive and {status['packets']} samples during sleep, "
+                  f"{counts['audio']} audio scheduling receipts, stop and rediscovery passed.")
             outcome = evaluate("""(async () => {
                 const {request, binary} = await import('/dist/local.js');
                 const {renderWav} = await import('/dist/audio.js');
@@ -157,4 +257,7 @@ def run(serial):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--serial", required=True)
-    run(parser.parse_args().serial)
+    parser.add_argument("--library", type=Path)
+    parser.add_argument("--haptics", action="store_true")
+    args = parser.parse_args()
+    run(args.serial, args.library or build_codec(), haptics=args.haptics)

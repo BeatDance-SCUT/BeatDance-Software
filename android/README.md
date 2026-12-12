@@ -7,7 +7,8 @@ Android App 在本地运行 Studio 的 Python 算法、记录和作品库，并�
 | 目录 | 内容 |
 | --- | --- |
 | `app/` | Android App、手机内的 Studio 运行层及同步客户端 |
-| `firmware/BeatDanceWristband/` | ESP32-S3 腕带固件、UDP 采样与手机配网 |
+| `firmware/BeatDanceWristbandIdf/` | ESP32-S3 原生 ESP-IDF 固件、低功耗待机与 50 Hz 训练 |
+| `firmware/BeatDanceWristband/` | Arduino 基线固件，供对照与回滚 |
 | `worker/` | Cloudflare Worker、D1 迁移与 Wrangler 部署脚本 |
 | `scripts/` | 从当前项目打包 Studio 算法、界面与示例 |
 | `tests/` | 双端同步、录制回放、Android 模拟器与备份测试 |
@@ -22,13 +23,15 @@ $env:BEATDANCE_PYTHON = (Get-Command python.exe).Source
 .\android\gradlew.bat -p android :app:assembleDebug
 ```
 
-APK 由 `android/app/build/outputs/apk/debug/app-debug.apk` 生成。验收包为 `delivery/BeatDance-Studio-debug.apk`，手机桌面显示 **BeatDance Studio** 和紫底四条节拍柱图标。1.0.1 修复腕带配网权限，并在 Studio 页头提供腕带配网和云同步面板。它可覆盖安装使用相同调试签名的 1.0.0。Android Gradle 插件与 Python 运行时由 Gradle Wrapper 下载。构建所用的 TypeScript 安装优先复用桌面依赖，缺少依赖时安装到 `android/app/build/`。
+APK 由 `android/app/build/outputs/apk/debug/app-debug.apk` 生成。本地验收包为 `delivery/BeatDance-Studio-debug.apk`，手机桌面显示 **BeatDance** 和紫底四条节拍柱图标。1.0.1 修复腕带配网权限，并在 Studio 页头提供腕带配网和云同步面板。它可覆盖安装使用相同调试签名的 1.0.0。Android Gradle 插件与 Python 运行时由 Gradle Wrapper 下载。构建所用的 TypeScript 安装优先复用桌面依赖，缺少依赖时安装到 `android/app/build/`。
 
 1.0.2 修复 Cloudflare 拒绝旧版同步请求的问题，可覆盖安装使用同一调试签名的 1.0.1。
 
 1.0.3 调整「我的节律画像」在手机窄屏上的标题、筛选和基线卡片布局。
 
-固件面向 ESP32-S3 Super Mini 与 MPU6500/MPU9250，已知接线为 SDA GPIO8、SCL GPIO9、电源 3.3 V。使用 Arduino CLI 及 ESP32 Arduino core 3.3.12。
+Android 1.0.5 与 ESP-IDF 腕带固件 1.1.0 配套。训练页可独立开关腕带振动。首次使用默认关闭，选择保存在本机。开启后，每个预测主拍短振一次，可在鼓声静音、锁屏和离线时继续跟拍。旧腕带仍可采集和播放鼓声，训练页会提示振动需要新版固件。首页可发现待机腕带，准备页请求实时采样，退出后腕带回到低功耗待机。
+
+新版固件面向 ESP32-S3 Super Mini 与 MPU6500/MPU9250。构建、保留配网记录的升级方法、回滚和软件验证命令见 [ESP-IDF 腕带固件](firmware/BeatDanceWristbandIdf/README.md)。Arduino 基线可用 Arduino CLI 和 ESP32 Arduino core 3.3.12 构建。
 
 ```powershell
 arduino-cli compile --fqbn 'esp32:esp32:esp32s3:USBMode=hwcdc,CDCOnBoot=cdc' --output-dir android/delivery/firmware android/firmware/BeatDanceWristband
@@ -63,7 +66,10 @@ wrangler dev --ip 127.0.0.1 --port 8791 --var AUTH_PEPPER:local-test-only
 ```powershell
 $env:BEATDANCE_SYNC_TEST_URL = 'http://127.0.0.1:8791'
 .\.venv\Scripts\python.exe -m unittest discover -s android/tests -v
+.\.venv\Scripts\python.exe android/tests/firmware_contract.py
+.\.venv\Scripts\python.exe android/tests/haptic_sim.py
 .\.venv\Scripts\python.exe android/tests/emulator_smoke.py --serial emulator-5570
+.\.venv\Scripts\python.exe android/tests/emulator_smoke.py --serial emulator-5570 --haptics
 ```
 
-模拟器用例要求调试 APK 已打开首页。它向模拟器转发 UDP，验证发现应答、前台服务、模拟锁屏、保存训练及导出格式。最终验收步骤见 [真机验收清单](验收清单.md)。
+模拟器用例要求新版调试 APK 已打开首页，并通过 GCC 编译固件协议测试库。两种模式分别覆盖旧腕带和带振动的腕带。运行带振动标记的备份与云同步测试前，将 `BEATDANCE_PACKAGED_STUDIO` 指向 `android/app/build/generated/studio` 的绝对路径。[真机验收清单](验收清单.md)

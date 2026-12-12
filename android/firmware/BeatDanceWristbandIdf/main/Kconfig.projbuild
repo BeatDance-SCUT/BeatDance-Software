@@ -1,0 +1,11 @@
+menu "BeatDance power management"
+
+config BEATDANCE_IDLE_LIGHT_SLEEP
+    bool "Enable automatic light sleep while idle"
+    default y
+    depends on PM_ENABLE && FREERTOS_USE_TICKLESS_IDLE
+    help
+        Allow the Wi-Fi driver and the BOOT key to wake the CPU.
+        Turn off to diagnose Wi-Fi discovery or button wake issues.
+
+endmenu

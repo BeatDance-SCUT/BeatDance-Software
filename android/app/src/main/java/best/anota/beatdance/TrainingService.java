@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioTrack;
+import android.net.wifi.WifiManager;
 import android.os.IBinder;
 import android.os.PowerManager;
 import android.os.SystemClock;
@@ -30,6 +31,7 @@ public final class TrainingService extends Service {
     private final List<AudioTrack> playing = new ArrayList<>();
     private final Set<Integer> scheduled = new HashSet<>();
     private PowerManager.WakeLock wakeLock;
+    private WifiManager.MulticastLock multicast;
     private volatile String client = "";
     private static volatile boolean muted;
     private static volatile float volume = .85f;
@@ -60,6 +62,9 @@ public final class TrainingService extends Service {
             started = true;
             wakeLock = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BeatDance:training");
             wakeLock.acquire(60 * 60 * 1000L);
+            multicast = getApplicationContext().getSystemService(WifiManager.class)
+                .createMulticastLock("BeatDance-training");
+            multicast.acquire();
             worker.scheduleWithFixedDelay(this::tick, 0, 18, TimeUnit.MILLISECONDS);
         }
         return START_NOT_STICKY;
@@ -197,6 +202,7 @@ public final class TrainingService extends Service {
         worker.execute(this::stopAudio);
         worker.shutdown();
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        if (multicast != null && multicast.isHeld()) multicast.release();
         super.onDestroy();
     }
 }

@@ -1,4 +1,4 @@
 <resources>
-    <string name="app_name">BeatDance Studio</string>
+    <string name="app_name">BeatDance</string>
     <color name="launcher_background">#6F49C7</color>
 </resources>
