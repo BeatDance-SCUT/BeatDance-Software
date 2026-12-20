@@ -2,9 +2,21 @@
   "name": "beatdance-studio",
   "private": true,
   "scripts": {
-    "build": "tsc"
+    "build": "tsc && node glass/build.mjs"
   },
   "devDependencies": {
+    "@tailwindcss/cli": "4.3.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "esbuild": "0.28.2",
+    "tailwindcss": "4.3.5",
     "typescript": "6.0.3"
+  },
+  "dependencies": {
+    "@ui-sdk/core": "0.1.0-beta.13",
+    "@ui-sdk/react": "0.1.0-beta.13",
+    "lucide-react": "1.94.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   }
 }

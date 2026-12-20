@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180">
+  <title>回旋</title>
+  <path fill="#704adf" d="M0 0h320v180H0z"/>
+  <circle fill="#221a49" cx="160" cy="90" r="71"/>
+  <circle fill="#f5eeff" cx="160" cy="90" r="19"/>
+  <path fill="none" stroke="#f5eeff" stroke-width="4" stroke-linecap="round" d="M106 90a54 54 0 0 1 54-54">
+    <animateTransform attributeName="transform" type="rotate" from="0 160 90" to="360 160 90" dur="7s" repeatCount="indefinite"/>
+  </path>
+</svg>

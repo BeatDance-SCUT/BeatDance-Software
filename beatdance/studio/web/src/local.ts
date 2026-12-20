@@ -150,8 +150,30 @@ let preference: string | null = null;
 function readTheme() {
   try { preference = localStorage.getItem(themeKey()); } catch { /* Use the current tab selection. */ }
 }
+const onyx = document.querySelector<HTMLLinkElement>('link[href="/onyx.css"]');
+const mobileLayout = matchMedia(onyx ? onyx.media || "all" : "not all");
+mobileLayout.addEventListener("change", applyTheme);
+if (onyx) {
+  const loadMotion = () => {
+    if (!mobileLayout.matches) return;
+    mobileLayout.removeEventListener("change", loadMotion);
+    void import("./kinetic.js").then(module => module.attach(mobileLayout));
+  };
+  mobileLayout.addEventListener("change", loadMotion);
+  loadMotion();
+}
+if (document.querySelector(".mast nav")) {
+  const loadControls = () => {
+    if (!mobileLayout.matches) return;
+    mobileLayout.removeEventListener("change", loadControls);
+    const modulePath = "/dist/glass.js";
+    void import(modulePath).then(module => module.attach(mobileLayout)).catch(error => console.error("移动控件加载失败", error));
+  };
+  mobileLayout.addEventListener("change", loadControls);
+  loadControls();
+}
 function applyTheme() {
-  const dark = preference === "dark" || (preference !== "light" && systemTheme.matches);
+  const dark = preference === "dark" || (preference !== "light" && (mobileLayout.matches || systemTheme.matches));
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   themeButton.setAttribute("aria-pressed", String(dark));
   themeButton.title = dark ? "切换到亮色" : "切换到暗色";

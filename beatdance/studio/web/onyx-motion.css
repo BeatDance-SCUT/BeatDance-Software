@@ -1,0 +1,173 @@
+/* External SVGs keep their own clocks. Use the build's first-frame copies
+   whenever continuous motion is disabled, including a backgrounded WebView. */
+:root[data-motion="reduce"], :root[data-suspended] {
+  --waves: url("/dist/waves-still.svg") center/cover;
+  --steps: url("/dist/steps-still.svg") center/cover;
+  --stride: url("/dist/stride-still.svg") center/cover;
+  --orbits: url("/dist/orbits-still.svg") center/cover;
+  --tab-0: url("/dist/tab-0-still.svg");
+  --tab-1: url("/dist/tab-1-still.svg");
+  --tab-2: url("/dist/tab-2-still.svg");
+}
+@media (prefers-reduced-motion: reduce) {
+  html:root {
+    --waves: url("/dist/waves-still.svg") center/cover;
+    --steps: url("/dist/steps-still.svg") center/cover;
+    --stride: url("/dist/stride-still.svg") center/cover;
+    --orbits: url("/dist/orbits-still.svg") center/cover;
+    --tab-0: url("/dist/tab-0-still.svg");
+    --tab-1: url("/dist/tab-1-still.svg");
+    --tab-2: url("/dist/tab-2-still.svg");
+  }
+}
+
+.dock-symbol { display: block; width: 20px; height: 20px; background: currentColor; mask: var(--tab-0) center/contain; }
+.glass-dock a[href="/records"] .dock-symbol { mask-image: var(--tab-1); }
+.glass-dock a[href="/rhythms"] .dock-symbol { mask-image: var(--tab-2); }
+
+/* Cropped arcs and diagonal plates sit behind the lettering. */
+#main :is(.prep-guide,.portrait-hero,.motion-summary,.hero) { isolation: isolate; position: relative; overflow: hidden; }
+#main :is(.prep-guide,.portrait-hero,.motion-summary,.hero)::before,
+#main :is(.prep-guide,.portrait-hero,.motion-summary,.hero)::after {
+  content: ""; position: absolute; pointer-events: none; z-index: -1;
+}
+#main :is(.prep-guide,.portrait-hero,.motion-summary,.hero)::before {
+  top: -44px; right: -48px; width: 168px; aspect-ratio: 1;
+  background: repeating-radial-gradient(circle, transparent 0 15px, #ffedd952 16px 17px, transparent 18px 21px);
+  clip-path: polygon(0 0,100% 0,100% 100%,22% 100%,60% 50%);
+}
+#main :is(.prep-guide,.portrait-hero,.motion-summary,.hero)::after {
+  inset: 0; background: #ffcf7c24;
+  clip-path: polygon(48% 100%,100% 0,100% 28%,72% 100%);
+}
+#main .primer-art { background: none; }
+#main .primer-wrist i { border-radius: 1px; transform: skew(-18deg); }
+#main .primer-wrist b { clip-path: polygon(20% 0,100% 0,80% 100%,0 100%); }
+#main .primer-impact b { border-radius: 0; transform: skew(-40deg); }
+#main .primer-beat i { transform: skew(-14deg); }
+#main .record-sigil { contain: paint; }
+#main .motion-door, #main .motion-door-copy, .sample-print { min-width: 0; }
+#main .sample-print { overflow: hidden; }
+#main .motion-stage .jump-print, .projection .jump-print {
+  --print-paper: #111629; --print-ink: #fff1cc; --print-grid: #fdbe5a;
+  --print-rope: #ffbb29; --print-hot: #fb502e; --print-field: #182751;
+}
+#main .art-burst, body .art-burst {
+  position: fixed; width: 0; height: 0; pointer-events: none; z-index: 99;
+}
+.art-burst i {
+  position: absolute; width: 4px; height: 12px; background: var(--ink); transform-origin: 2px 0;
+  clip-path: polygon(0 16%,100% 0,100% 86%,0 100%);
+}
+.art-burst i:nth-child(even) { height: 5px; width: 5px; border-radius: 50%; clip-path: none; }
+
+@keyframes cut-in {
+  0% { opacity: 0; clip-path: polygon(0 0,0 0,-35% 100%,0 100%); }
+  24% { opacity: 1; }
+  100% { opacity: 1; clip-path: polygon(0 0,135% 0,100% 100%,0 100%); }
+}
+@keyframes bound {
+  0% { opacity: 0; translate: 0 19px; scale: .965; }
+  55% { opacity: 1; translate: 0 -3px; scale: 1.006; }
+  100% { opacity: 1; translate: 0 0; scale: 1; }
+}
+@keyframes title-strike {
+  0% { opacity: 0; translate: -14px 7px; transform: skewX(-11deg); }
+  65% { opacity: 1; translate: 2px 0; transform: skewX(1deg); }
+  100% { translate: 0 0; transform: none; }
+}
+@keyframes rail-draw { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+@keyframes arc-turn {
+  0%,100% { transform: rotate(-20deg) scale(.9); }
+  45% { transform: rotate(40deg) scale(1.22); }
+  58% { transform: rotate(65deg) scale(1.08); }
+  75% { transform: rotate(65deg) scale(1.08); }
+}
+@keyframes cut-shift {
+  0%,100% { translate: 0 0; }
+  40%,55% { translate: 12% 0; }
+  70% { translate: -4% 0; }
+}
+@keyframes chevron { 0%,64%,100% { translate: 0; } 72% { translate: -2px; } 81% { translate: 3px; } }
+@keyframes turn-key { 0%,70% { rotate: 0deg; } 82% { rotate: -12deg; } 100% { rotate: 60deg; } }
+@keyframes needle { 0%,100% { rotate: -5deg; } 45%,62% { rotate: 8deg; } }
+
+@keyframes dim-in { from { background: transparent; } }
+@keyframes section-in { from { opacity: 0; translate: 0 12px; } }
+
+/* The wipe belongs to the incoming document. WebViews may replace a document
+   before its outgoing transition can capture a frame. */
+@keyframes page-cut {
+  from { clip-path: polygon(0 0,100% 0,100% 100%,0 100%); }
+  44% { clip-path: polygon(62% 0,100% 0,100% 100%,26% 100%); }
+  to { clip-path: polygon(136% 0,136% 0,100% 100%,100% 100%); }
+}
+@keyframes tracer {
+  from { translate: -56vw 0; }
+  to { translate: 146vw 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="reduce"]) {
+    & body::before, & body::after {
+      content: ""; pointer-events: none; position: fixed; inset: 0; z-index: 11;
+      background: var(--page); animation: page-cut .44s cubic-bezier(.65,0,.25,1) both;
+    }
+    & body::after {
+      width: 44vw; background: var(--ink); opacity: .13;
+      clip-path: polygon(85% 0,100% 0,4% 100%,0 100%);
+      animation: tracer .56s cubic-bezier(.55,0,.2,1) both;
+    }
+    & .mast :is(.brand,.account-actions) { animation: section-in .42s var(--snap) backwards; }
+    & #main h1 { animation: title-strike .58s var(--snap) backwards; }
+    & #main :is(.heading,.portrait-copy,.motion-home-heading) p { animation: section-in .54s .09s var(--snap) backwards; }
+    & #main :is(.sample-print,.portal-plate,.empty-print) { animation: cut-in .82s var(--snap) backwards; }
+    & #main .heading:has(+ :is(#settings-status,#work-status))::after { animation: cut-in .82s var(--snap) backwards; }
+    & #main #sample-title { animation: title-strike .5s .13s var(--snap) backwards; }
+    & #main #sample-progress { animation: rail-draw .95s .18s var(--snap) backwards; }
+    & #home-view .motion-door { animation: bound .62s .14s ease-out backwards; }
+    & #home-view .motion-door:nth-child(2) { animation-delay: .23s; }
+    & .door-arrow { animation: chevron 3.6s var(--snap) infinite; }
+    & .motion-door:nth-child(2) .door-arrow { animation-delay: .27s; }
+    & .mast .settings-tool { animation: turn-key 6s var(--sweep) infinite; }
+    & #main :is(.prep-guide,.portrait-hero,.motion-summary,.hero)::before { animation: arc-turn 9s var(--sweep) infinite; }
+    & #main :is(.prep-guide,.portrait-hero,.motion-summary,.hero)::after { animation: cut-shift 7s var(--sweep) infinite; }
+    & #main :is(.prep-guide,.portrait-hero,.motion-summary,.hero,.motion-stage,.account-panel) { animation: section-in .55s var(--snap) backwards; }
+    & #main :is(.prep-device,.prep-options,.active-motion,.motion-transport,.latest-strip,.motion-resume) { animation: bound .54s .08s ease-out backwards; }
+    & #main :is(.form-row,.button-row,.rhythm-dates,.records-empty,.rhythm-summary,.compare-readouts,.session-message:not(:empty)) {
+      animation: section-in .4s var(--snap) backwards;
+    }
+    & #main .record-slip { animation: section-in .45s var(--snap) backwards; }
+    & #main li:nth-child(2) .record-slip { animation-delay: .06s; }
+    & #main li:nth-child(3) .record-slip { animation-delay: .12s; }
+    & #main #record-cover { animation: needle 5s var(--sweep) infinite; }
+    & #main .device-path li::before { transition: background .25s, scale .4s var(--spring); }
+    & #main .device-path [aria-current]::before { animation: rail-draw var(--rise) var(--snap); }
+    & #main .primer-art { animation: needle 4.2s var(--sweep) infinite; }
+    & #main .primer-steps li:nth-child(2) .primer-art { animation-delay: -.7s; }
+    & #main .primer-steps li:nth-child(3) .primer-art { animation-delay: -1.4s; }
+    & #main .primer-steps li { transition: translate .34s var(--spring); }
+    & #main .primer-steps li:hover { translate: 0 -3px; }
+    & :is(button,a,select,summary,input,textarea):not(.glass-root *) {
+      transition: background-color .28s, color .28s, opacity .22s, scale .32s var(--spring), translate .32s var(--snap);
+    }
+    & :is(button,a,summary):not(.glass-root *):active { scale: .94; transition-duration: 85ms; }
+    & :is(input,textarea,select):not(.glass-root *):focus { translate: 0 -2px; }
+    & #main :is(.motion-door,.record-slip):hover { translate: 0 -2px; }
+    & #main :is(.motion-door,.record-slip):hover :is(.door-arrow,.record-arrow) { transform: translateX(3px); }
+    & #main summary { transition: color .3s, translate .3s var(--snap); }
+    & #main details[open] > summary { translate: 3px 0; }
+    & #main details[open] > :not(summary) { animation: section-in .44s var(--snap) backwards; }
+    & .mobile-tools {
+      overflow-x: clip;
+      translate: 0 105%;
+      transition: translate .24s ease-in, display .24s allow-discrete, overlay .24s allow-discrete;
+    }
+    & .mobile-tools[open] { translate: 0; transition-duration: .52s; transition-timing-function: var(--snap); }
+    @starting-style { & .mobile-tools[open] { translate: 0 105%; } }
+    & .mobile-tools[open]::backdrop { animation: dim-in .32s ease-out; }
+    & .mobile-tool-content > * { animation: section-in .45s .08s var(--snap) backwards; }
+    & .mobile-tool-status:not([hidden]) { animation: bound .4s ease-out; }
+    & .glass-dock [aria-current] .dock-symbol { animation: bound .52s ease-out; }
+    & body { transition: background-color .42s, color .36s; }
+  }
+}

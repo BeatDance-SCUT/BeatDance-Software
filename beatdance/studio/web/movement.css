@@ -265,3 +265,5 @@
 .pace-feel-group[hidden]{display:none}
 .pace-feel-group button[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft,rgba(46,134,171,.14));font-weight:600}
 .baseline-overview{margin-block:1rem}
+
+#sample-progress { display: none; }

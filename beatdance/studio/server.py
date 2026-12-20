@@ -55,9 +55,17 @@ ASSETS = {
     "/studio.css": ("studio.css", "text/css; charset=utf-8"),
     "/session.css": ("session.css", "text/css; charset=utf-8"),
     "/motion.css": ("motion.css", "text/css; charset=utf-8"),
+    "/dist/glass.js": ("dist/glass.js", "text/javascript; charset=utf-8"),
+    "/dist/glass.css": ("dist/glass.css", "text/css; charset=utf-8"),
+    "/onyx-motion.css": ("onyx-motion.css", "text/css; charset=utf-8"),
+    "/onyx.css": ("onyx.css", "text/css; charset=utf-8"),
+    "/onyx-tokens.css": ("onyx-tokens.css", "text/css; charset=utf-8"),
     "/movement.css": ("movement.css", "text/css; charset=utf-8"),
 }
-for module in ("studio", "cover", "audio", "timing", "session", "local", "instrument", "works", "analysis", "settings", "stage", "account", "rhythms", "sport", "review", "guidance", "records", "motion-data", "motion-state", "personal-rhythm"):
+for motif in ("waves", "steps", "orbits", "stride", "tab-0", "tab-1", "tab-2"):
+    ASSETS[f"/onyx-{motif}.svg"] = (f"onyx-{motif}.svg", "image/svg+xml")
+    ASSETS[f"/dist/{motif}-still.svg"] = (f"dist/{motif}-still.svg", "image/svg+xml")
+for module in ("kinetic", "studio", "cover", "audio", "timing", "session", "local", "instrument", "works", "analysis", "settings", "stage", "account", "rhythms", "sport", "review", "guidance", "records", "motion-data", "motion-state", "personal-rhythm"):
     ASSETS[f"/dist/{module}.js"] = (f"dist/{module}.js", "text/javascript; charset=utf-8")
 
 
@@ -89,6 +97,10 @@ class Workspace:
 
 
 class StudioServer(ThreadingHTTPServer):
+    # Page transitions can overlap the outgoing page's requests with parallel
+    # requests for the new page's scripts, styles and animated posters.
+    request_queue_size = 32
+
     def __init__(self, port, root=PROJECT_ROOT, *, home=None, recovery_seconds=RECOVERY_SECONDS):
         super().__init__(("127.0.0.1", port), StudioHandler)
         try:
@@ -169,7 +181,9 @@ class StudioHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy",
-                         "default-src 'self'; media-src 'self' blob:; object-src 'none'; frame-ancestors 'none'")
+                         # Allow only the kit's static GLASS_CSS stylesheet (React 19).
+                         "default-src 'self'; style-src-elem 'self' 'sha256-WP7qEDPMIxTkvrE6rPwrTgl5mDVytHOdUGrtSUVS6iA='; "
+                         "media-src 'self' blob:; object-src 'none'; frame-ancestors 'none'")
         for name, value in headers:
             self.send_header(name, value)
         self.end_headers()

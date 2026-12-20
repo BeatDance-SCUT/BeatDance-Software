@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/session.css">
   <link rel="stylesheet" href="/motion.css">
   <link rel="stylesheet" href="/movement.css">
+  <link rel="stylesheet" href="/onyx.css" media="(max-width: 760px)">
   <script type="module" src="/dist/session.js"></script>
 </head>
 <body class="session-page">
@@ -46,6 +47,7 @@
           <div class="sample-print" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></div>
           <div><h2 id="sample-title">听一段示例</h2><p>合成跳绳 · 听音乐如何跟随动作</p></div>
           <button id="home-audition" type="button" aria-pressed="false">试听 <span aria-hidden="true">▷</span></button>
+          <progress id="sample-progress" aria-label="示例播放进度" value="0"></progress>
           <audio id="home-audio" preload="none" hidden></audio>
         </section>
         <section class="panel session-panel latest-strip" id="home-recent" aria-labelledby="recent-title" hidden>

@@ -21,12 +21,14 @@ def prepare(out):
     out.mkdir(parents=True, exist_ok=True)
     package = out / "beatdance"
     copytree(ROOT / "beatdance", package, dirs_exist_ok=True,
-             ignore=ignore_patterns("node_modules", "dist", "workbench", "__pycache__"))
+             ignore=ignore_patterns("node_modules", "dist", "glass", "workbench", "__pycache__"))
     web = package / "studio" / "web"
     mobile_web = ROOT / "android" / "web"
     copy2(mobile_web / "mobile-tools.ts", web / "src")
     copy2(mobile_web / "mobile-tools.css", web)
     copy2(mobile_web / "portrait.css", web)
+    for page in web.glob("*.html"):
+        replace_once(page, 'href="/onyx.css" media="(max-width: 760px)"', 'href="/onyx.css"')
     replace_once(package / "studio" / "live.py",
                  "                        sockets[0].sendto(DISCOVERY_REPLY + probe[1], addr)",
                  "                        allow_discovery = getattr(self, 'allow_discovery', None)\n"
@@ -132,15 +134,18 @@ if ("BeatDanceAndroid" in window) localStorage.setItem(mobileClientKey, client);
     replace_once(web / "src" / "local.ts", "type Account =", 'import {installMobileTools} from "./mobile-tools.js";\n\ntype Account =')
     replace_once(web / "src" / "local.ts", "  if (accountLink) accountLink.textContent = account?.name ?? \"登录\";",
                  '  if (accountLink) {\n    accountLink.textContent = account?.name ?? "登录";\n    installMobileTools(accountLink);\n  }')
-    compiler = WEB / "node_modules" / "typescript" / "bin" / "tsc"
-    if not compiler.is_file():
+    tooling = WEB
+    if not (WEB / "node_modules" / "esbuild").is_dir():
         tooling = out.parent / "studio-tooling"
         tooling.mkdir(exist_ok=True)
         for name in ("package.json", "package-lock.json"):
             copy2(WEB / name, tooling)
         subprocess.run(["npm.cmd" if sys.platform == "win32" else "npm", "ci"],
                        cwd=tooling, check=True)
-        compiler = tooling / "node_modules" / "typescript" / "bin" / "tsc"
+        copytree(WEB / "glass", tooling / "glass", dirs_exist_ok=True)
+    compiler = tooling / "node_modules" / "typescript" / "bin" / "tsc"
+    subprocess.run(["node", str(tooling / "glass" / "build.mjs"), str(web / "dist")], check=True)
+    copy2(WEB / "glass" / "LICENSE-liquid-glass", web)
     subprocess.run(["node", str(compiler), "-p", str(web / "tsconfig.json")], check=True)
     data = out / "data" / "examples" / "rope_guidance"
     data.mkdir(parents=True, exist_ok=True)

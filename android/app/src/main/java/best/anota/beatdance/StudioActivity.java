@@ -76,7 +76,7 @@ public final class StudioActivity extends Activity {
             return WindowInsets.CONSUMED;
         });
         setContentView(windowContent);
-        updateAppearance(false);
+        updateAppearance(true);
         multicast = getApplicationContext().getSystemService(WifiManager.class).createMulticastLock("BeatDance-discovery");
         multicast.setReferenceCounted(false);
         multicast.acquire();
@@ -169,7 +169,7 @@ public final class StudioActivity extends Activity {
     }
 
     private void updateAppearance(boolean dark) {
-        windowContent.setBackgroundColor(dark ? 0xff222227 : 0xfffffefa);
+        windowContent.setBackgroundColor(dark ? 0xff000000 : 0xfff2f2f4);
         if (Build.VERSION.SDK_INT >= 30) {
             var controller = getWindow().getInsetsController();
             if (controller != null) {

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180">
+  <title>跳绳</title>
+  <path fill="#203578" d="M0 0h320v180H0z"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <animateTransform attributeName="transform" type="translate" values="0 0;0 4;0 -12;0 -12;0 0" keyTimes="0;.14;.37;.62;1" dur="2.2s" repeatCount="indefinite"/>
+    <path stroke="#ffbe48" stroke-width="6" d="M103 94C78 -7 242 -7 217 94">
+      <animate attributeName="d" dur="2.2s" repeatCount="indefinite"
+        values="M103 94C78 -7 242 -7 217 94;M103 94C62 14 258 174 217 94;M103 94C78 191 242 191 217 94;M103 94C62 174 258 14 217 94;M103 94C78 -7 242 -7 217 94"/>
+    </path>
+    <circle fill="#fff1da" cx="160" cy="46" r="13"/>
+    <path stroke="#fff1da" stroke-width="12" d="M103 94 129 90 154 70H166L191 90 217 94M160 71V106L142 125 153 148M160 106 178 125 167 148"/>
+  </g>
+</svg>

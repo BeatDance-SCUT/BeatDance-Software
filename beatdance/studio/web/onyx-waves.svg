@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180">
+  <title>节拍</title>
+  <path fill="#e9442b" d="M0 0h320v180H0z"/>
+  <circle fill="#ae2419" cx="232" cy="73" r="61"/>
+  <g fill="none" stroke="#fff1da" stroke-width="3">
+    <path d="M-10 116C60 116 90 72 160 72S260 116 330 116"/>
+    <path d="M-10 133C60 133 90 89 160 89S260 133 330 133"/>
+  </g>
+  <circle fill="#fff1da" cx="160" cy="72" r="8">
+    <animateMotion path="M-170 44C-100 44 -70 0 0 0S100 44 170 44"
+      dur="7s" calcMode="spline" keySplines=".3 .5 .6 1;.4 0 .6 1;.4 0 .7 .5" keyTimes="0;.25;.75;1" keyPoints=".5;.84;.16;.5"
+      repeatCount="indefinite"/>
+  </circle>
+</svg>

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180">
+  <title>跑步</title>
+  <path fill="#126863" d="M0 0h320v180H0z"/>
+  <path stroke="#79c8af" stroke-width="6" stroke-linecap="round" d="M62 76h49M83 94h20">
+    <animateTransform attributeName="transform" type="translate" values="0 0;-16 0;0 0" dur="1.6s" repeatCount="indefinite"/>
+  </path>
+  <g fill="none" stroke="#fff1da" stroke-width="13" stroke-linejoin="round" stroke-linecap="round">
+    <animateTransform attributeName="transform" type="translate" values="0 0;0 -7;0 0" dur="1.6s" repeatCount="indefinite"/>
+    <circle fill="#fff1da" stroke="none" cx="203" cy="36" r="14"/>
+    <path d="M119 68 151 52 183 60 205 83 235 55M183 60 150 101"/>
+    <path d="M87 115 124 128 150 101 193 107 208 149">
+      <animate attributeName="d" dur="1.6s" repeatCount="indefinite"
+        values="M87 115 124 128 150 101 193 107 208 149;M103 124 138 136 150 101 182 122 179 152;M87 115 124 128 150 101 193 107 208 149"/>
+    </path>
+  </g>
+</svg>

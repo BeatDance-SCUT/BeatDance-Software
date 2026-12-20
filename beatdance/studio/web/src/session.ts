@@ -525,7 +525,7 @@ function route(focus = false) {
   if (!onLive && location.hash === "#sample-strip") {
     requestAnimationFrame(() => {
       element("sample-strip").scrollIntoView({block: "center"});
-      sampleButton.focus({preventScroll: true});
+      (document.querySelector<HTMLButtonElement>(".glass-play button") ?? sampleButton).focus({preventScroll: true});
     });
   } else window.scrollTo(0, 0);
 }
@@ -637,6 +637,7 @@ function update(next: Status) {
   pause.disabled = end.disabled = mark.disabled = mute.disabled = commands;
   project.disabled = commands;
   if (project.disabled) stopProject.hidden = true;
+  pause.dataset.paused = String(next.paused);
   pause.textContent = next.paused ? "继续" : "暂停";
   mute.textContent = next.muted ? "取消静音" : "静音";
   mute.setAttribute("aria-pressed", String(Boolean(next.muted)));
@@ -683,6 +684,7 @@ function update(next: Status) {
     const progress = element<HTMLProgressElement>("guide-progress");
     progress.hidden = !guide || Boolean(guide.initial) || next.paused;
     progress.max = guide?.fit_intervals ?? 9;
+    progress.style.setProperty("--parts", String(Math.min(12, progress.max)));
     progress.value = guide?.evidence ?? 0;
     const pulse = reliable ? guide?.visual : undefined;
     if (guide && pulse && visualPulse !== pulse.seq) {
@@ -1004,13 +1006,22 @@ for (const event of ["play", "pause", "ended"]) sample.addEventListener(event, (
   sampleButton.setAttribute("aria-pressed", String(playing));
   if (!playing) hoverRope();
 });
+const sampleProgress = element<HTMLProgressElement>("sample-progress");
+const ropePoster = document.querySelector<HTMLElement>('[data-motion-sport="jump-rope"] .door-print');
 sample.ontimeupdate = () => {
+  if (sample.duration > 0) sampleProgress.value = sample.currentTime / sample.duration;
   if (sample.paused) return;
   const key = sampleBeats.findLastIndex(beat => beat.target_s <= sample.currentTime);
   if (key < 0 || key === sampleKey) return;
   sampleKey = key;
   const beat = sampleBeats[key];
   hoverRope(beat.beat, beat.drum_bpm, beat.brightness);
+  if (ropePoster && document.documentElement.dataset.motion !== "reduce"
+      && document.documentElement.dataset.lamps !== "off" && !matchMedia("(prefers-reduced-motion: reduce)").matches
+      && getComputedStyle(ropePoster).getPropertyValue("--steps")) {
+    ropePoster.animate([{translate: "0 0"}, {translate: "0 -3px"}, {translate: "0 0"}],
+      {duration: 220, easing: "ease-out"});
+  }
 };
 
 route();

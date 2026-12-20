@@ -85,6 +85,7 @@ export function createLightField(canvas: HTMLCanvasElement) {
   let frame = 0;
   let lastDraw = -Infinity;
   const previewStart = performance.now();
+  const mobileArt = matchMedia(document.querySelector<HTMLLinkElement>('link[href="/onyx.css"]')?.media || "all");
 
   function draw(now: number) {
     frame = 0;
@@ -152,6 +153,24 @@ export function createLightField(canvas: HTMLCanvasElement) {
           spread: .28 + .26 * Math.cos(x * 3.8 + phase * .48 - layer * 1.3) + .055 * ripple,
         };
       });
+      if (mobileArt.matches) {
+        // Keep the live wave samples, printing them as cut paper instead of light trails.
+        ctx.globalCompositeOperation = "source-over";
+        const color = layer ? "#ffe4ad" : "#ff5935";
+        const pitch = (col: number) => {
+          const point = points[col];
+          return height * (point.center + .23 * Math.sin(point.a) - point.spread * .12);
+        };
+        const step = Math.max(1, Math.floor(COLUMNS / 20));
+        for (let col = 0; col < COLUMNS; col += step) {
+          const next = Math.min(COLUMNS, col + step);
+          const x = width * col / COLUMNS, end = width * next / COLUMNS;
+          const y = pitch(col), tip = pitch(next);
+          plane(ctx, color, [x, y], [end, tip], [end, height + 1], [x, height + 1]);
+          plane(ctx, layer ? "#ffba2d" : "#dd321e", [x, y], [end, height], [x, height]);
+        }
+        continue;
+      }
       ctx.strokeStyle = ink;
       for (let row = 0; row < STRANDS; row++) {
         const f = row / (STRANDS - 1);
@@ -254,9 +273,30 @@ function stroke(ctx: CanvasRenderingContext2D, color: string, weight: number, po
   ctx.stroke();
 }
 
+// Split each moving limb into two triangular colour planes at the joint.
+function plane(ctx: CanvasRenderingContext2D, ink: string, ...points: number[][]) {
+  ctx.fillStyle = ink;
+  ctx.beginPath();
+  for (const [x,y] of points) ctx.lineTo(x,y);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function facet(ctx: CanvasRenderingContext2D, from: number[], to: number[], width: number, face: string, side: string) {
+  const dx = to[0] - from[0], dy = to[1] - from[1];
+  const unit = width / Math.max(1, Math.hypot(dx, dy));
+  const a = [from[0] - dy * unit, from[1] + dx * unit];
+  const b = [from[0] + dy * unit, from[1] - dx * unit];
+  const c = [to[0] + dy * unit * .55, to[1] - dx * unit * .55];
+  const d = [to[0] - dy * unit * .55, to[1] + dx * unit * .55];
+  plane(ctx, face, a, b, c, d);
+  plane(ctx, side, b, c, d);
+}
+
 function stride(ctx: CanvasRenderingContext2D, phase: number, rest: boolean,
                 palette: {ink: string; rope: string; hot: string; paper: string; grid: string}) {
   const {ink, rope, hot, paper, grid} = palette;
+  const angular = ctx.lineJoin === "bevel";
   const swing = Math.cos(phase * Math.PI);
   const rise = rest ? 0 : Math.abs(Math.sin(phase * Math.PI)) * 9;
   const hip = [183, 136 - rise], shoulder = [208, 92 - rise];
@@ -277,6 +317,11 @@ function stride(ctx: CanvasRenderingContext2D, phase: number, rest: boolean,
     stroke(ctx, color, 12, [hip, knee, foot]);
     stroke(ctx, back ? rope : hot, 7, [foot, [foot[0] + 16, foot[1]]]);
     stroke(ctx, color, 8, [shoulder, elbow, hand]);
+    if (angular) {
+      facet(ctx, hip, knee, 13, color, back ? hot : paper);
+      facet(ctx, knee, foot, 9, color, grid);
+      facet(ctx, shoulder, elbow, 8, color, back ? hot : grid);
+    }
     disc(ctx, hand[0], hand[1], 4, back ? rope : hot);
     if (!rest && Math.abs(direction) > .8 && direction > 0) {
       stroke(ctx, hot, 2, [[foot[0] - 12, rail - 4], [foot[0] - 17, rail - 11]]);
@@ -285,6 +330,7 @@ function stride(ctx: CanvasRenderingContext2D, phase: number, rest: boolean,
   };
   limb(-1, true);
   stroke(ctx, hot, 25, [hip, shoulder]);
+  if (angular) facet(ctx, shoulder, hip, 26, hot, ink);
   stroke(ctx, paper, 2, [[hip[0] + 6, hip[1] - 9], [shoulder[0] + 3, shoulder[1] + 8]]);
   limb(1, false);
   disc(ctx, shoulder[0] + 14, shoulder[1] - 26, 14, ink);
@@ -301,6 +347,7 @@ export function jumpPrint(canvas: HTMLCanvasElement, running = false) {
   let period = 500;
   let frame = 0;
   let width = 0, height = 0;
+  let angular = false;
   const palette = {ink: "", paper: "", rope: "", field: "", hot: "", grid: ""};
 
   function draw(now: number) {
@@ -317,10 +364,19 @@ export function jumpPrint(canvas: HTMLCanvasElement, running = false) {
     ctx.translate((width - 370 * scale) / 2, (height - 258 * scale) / 2);
     ctx.scale(scale, scale);
     const {ink, paper, rope, field, hot, grid} = palette;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
+    ctx.lineCap = angular ? "square" : "round";
+    ctx.lineJoin = angular ? "bevel" : "round";
     // Offset colour plates and registration lines give the silhouette its depth.
     disc(ctx, 193, 117, 100, field);
+    if (angular) {
+      plane(ctx, hot, [193,17], [290,93], [193,117]);
+      plane(ctx, paper, [43,191], [318,55], [152,184]);
+      const shift = jumping ? 16 * Math.sin(elapsed * Math.PI) : 0;
+      for (let i = 0; i < 3; i++) {
+        const y = 97 + 13 * i;
+        stroke(ctx, rope, 4, [[35 + shift, y], [108 + shift, y - 25]]);
+      }
+    }
     ctx.strokeStyle = grid;
     ctx.lineWidth = 1;
     for (let i = 0; i < 4; i++) {
@@ -357,6 +413,12 @@ export function jumpPrint(canvas: HTMLCanvasElement, running = false) {
       stroke(ctx, ink, 10, [[x-3,y-19],[x-25,y+11],[131,y+16]]);
       stroke(ctx, ink, 10, [[x+10,y-16],[x+35,y+11],[241,y+10]]);
       stroke(ctx, hot, 29, [[x+3,y-18],[x+4,y+15]]);
+      if (angular) {
+        facet(ctx, [x+3,y-19], [x+4,y+19], 25, hot, rope);
+        facet(ctx, [x-1,y+21], [x-14,y+50], 12, ink, hot);
+        facet(ctx, [x+11,y+19], [x+29,y+44], 11, ink, rope);
+        facet(ctx, [x-3,y-19], [x-25,y+11], 9, ink, grid);
+      }
       disc(ctx, x+7,y-47,14,ink);
       stroke(ctx, paper, 3, [[x-4,y-50],[x+18,y-54]]);
     }
@@ -371,6 +433,7 @@ export function jumpPrint(canvas: HTMLCanvasElement, running = false) {
 
   function refresh() {
     const style = getComputedStyle(canvas);
+    angular = !!style.getPropertyValue("--rope-card");
     for (const key of Object.keys(palette) as (keyof typeof palette)[])
       palette[key] = style.getPropertyValue("--print-" + key).trim();
     const rect = canvas.getBoundingClientRect();
@@ -405,6 +468,11 @@ export function recordSleeve(canvas: HTMLCanvasElement, stats: SleeveStats, beat
   ctx.fillStyle = paper;
   ctx.fillRect(0, 0, size, size);
   ctx.save();
+  if (getComputedStyle(canvas).getPropertyValue("--rope-card")) {
+    plane(ctx, "#f04228", [0, 0], [192, 0], [0, 133]);
+    plane(ctx, "#174789", [24, 192], [192, 51], [192, 192]);
+    plane(ctx, "#ffcc32", [0, 141], [192, 17], [0, 158]);
+  }
   ctx.translate(85, 101);
   disc(ctx, 0, 0, 76, "#262635");
   const grooves = 4 + Math.min(7, Math.floor(stats.bars / 2));

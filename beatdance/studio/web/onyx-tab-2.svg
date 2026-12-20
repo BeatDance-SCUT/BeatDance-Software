@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <title>节律画像</title>
+  <path stroke="black" stroke-width="4" stroke-linecap="round" d="M5 19v-6M12 19V4M19 19V9">
+    <animate attributeName="d" values="M5 19v-6M12 19V4M19 19V9;M5 19v-6M12 19V4M19 19V9;M5 19v-6M12 19V8M19 19V9;M5 19v-6M12 19V4M19 19V9" keyTimes="0;.76;.88;1" dur="4s" repeatCount="indefinite"/>
+  </path>
+</svg>
