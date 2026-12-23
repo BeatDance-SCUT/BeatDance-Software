@@ -32,6 +32,7 @@ from .profiles import (
 from .rhythm import TAIL, MotionSample, RhythmReplay
 from .running import RUNNING_CANDIDATES, RunningLiveReplay, resolve_running_target
 from .running_guide import PARAMETERS as RUN_PARAMETERS, RunningContinuousGuide
+from .smart_guidance import default_personal_guidance
 from .sport import SPORTS, sport_id
 from .trend_baseline import running_plan, studio_jump_plan
 
@@ -202,13 +203,18 @@ class Take:
 
     def make_guide(self):
         version = self.snapshot.get("guidance_version")
+        intensity = self.snapshot.get("guidance_intensity", "match")
+        personal_guidance = self.snapshot.get("personal_guidance")
         baseline = self.snapshot.get("prior_baseline", {})
         phases = baseline.get("phases", {})
         prior = phases.get("start") or phases.get("cruise") or baseline.get("free_level")
         if self.sport == "running":
-            return RunningContinuousGuide(self.snapshot["preset"].removeprefix("running-"), prior_median=prior)
+            return RunningContinuousGuide(self.snapshot["preset"].removeprefix("running-"),
+                                          prior_median=prior, intensity=intensity,
+                                          personal_guidance=personal_guidance)
         if version == PROGRESSIVE_VERSION:
-            return ProgressiveGuide(prior_median=prior)
+            return ProgressiveGuide(prior_median=prior, intensity=intensity,
+                                    personal_guidance=personal_guidance)
         return ContinuousGuide()
 
     def guide_time(self, local):
@@ -314,6 +320,9 @@ class Take:
                 self.event("guide_phase", now, stage=decision["reason"], trigger=decision["trigger"],
                            bpm=decision["bpm"], today_offset=self.rhythm.summary["today_offset"] if self.rhythm else None)
                 continue
+            if decision.get("axis") == "response":
+                self.event("smart_response", now, **{k: v for k, v in decision.items() if k not in {"at_s", "reason", "axis"}})
+                continue
             if decision["reason"] == "entry":
                 decision = {**decision, "origin_mono": self.started + decision["origin_s"]}
             self.event("guidance", now, guidance=decision)
@@ -329,6 +338,10 @@ class Take:
                 guide.forecast_slow = False
                 self.slow_forecasts = 0
             return
+        if isinstance(guide, ProgressiveGuide):
+            offset = result.get("today_offset")
+            prior_rate = result["observed"] - offset if offset is not None else None
+            guide.update_rhythm_reference(prior_rate=prior_rate, today_offset=offset)
         if isinstance(guide, ProgressiveGuide) and guide.stage == "guiding":
             bpm = guide.bpm
             forecasts = result["forecast_next"]
@@ -852,8 +865,11 @@ class LiveStudio:
                     length, unit = resolved["jump_count"], "actions"
                     plan = studio_jump_plan(key, self.participant_id or snapshot["profile"], cutoff,
                                             snapshot["wear"], resolved, mode == MODE)
+                personal_guidance = (self.records.personal_guidance(sport, cutoff)
+                                     if self.records is not None else default_personal_guidance())
                 snapshot.update(rhythm_target=target, account_id=self.participant_id,
                                 guidance_intensity=intensity,
+                                personal_guidance=personal_guidance,
                                 prior_baseline=freeze_prior(self.records, sport, snapshot["wear"], cutoff,
                                                             length, unit, plan=plan))
                 if mode == MODE:
@@ -960,7 +976,10 @@ class LiveStudio:
             "running_distance": take.distance_status(now) if take else None,
             "cadence": (take.guide.cadence_spm if take.guide else take.cadence) if take else None,
             "guidance": take.guide.snapshot() if take and take.guided else None,
-            "personal_rhythm": ({**take.rhythm.summary, "stage": getattr(take.guide, "stage", None)}
+            "personal_rhythm": ({**take.rhythm.summary, "stage": getattr(take.guide, "stage", None),
+                                 "guidance_intensity": take.snapshot.get("guidance_intensity", "match"),
+                                 "response_quadrant": (getattr(take.guide, "last_response", None) or {}).get("quadrant"),
+                                 "personal_guidance": take.snapshot.get("personal_guidance")}
                                 if take and take.rhythm else None),
             "player_ready": bool(take and take.player_ready),
             "pending_beat": take.future_plan(now) if take and take.guided and self.controller == client and client else None,

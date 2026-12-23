@@ -14,6 +14,7 @@ class RunningContinuousGuide(ProgressiveGuide):
     sources = {"step"}
 
     def __init__(self, style, **options):
+        options.setdefault("sport", "running")
         super().__init__(parameters=PARAMETERS, **options)
         self.style = style
 

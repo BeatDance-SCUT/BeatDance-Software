@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from math import ceil
 
 from .guidance import PARAMETERS as FIT, center_spread
+from .smart_guidance import SmartGuidanceController, UserResponseTracker
 from .song import pitched_beat
 
 
@@ -301,15 +302,27 @@ class ProgressiveGuide(ContinuousGuide):
     lead_s = .28
     settling_bpm_per_bar = 4.
 
-    def __init__(self, *, prior_median=None, **options):
+    def __init__(self, *, prior_median=None, intensity="match", sport="jump-rope", personal_guidance=None, **options):
         super().__init__(**options)
         self.prior_median = prior_median
+        self.intensity = intensity
+        self.sport = sport
+        self.personal_guidance = personal_guidance
+        self.response_tracker = UserResponseTracker()
+        self.smart_controller = SmartGuidanceController(
+            intensity=intensity, prior_bpm=prior_median, sport=sport, personal_guidance=personal_guidance
+        )
+        self.arrangement_mode = "normal"
+        self.last_response = None
         self.stage = "listening"
         self.settled_bars = 0
         self.guiding_since = float("inf")
         self.forecast_slow = False
         self.support_pulse = False
         self.phase(0., "listening", "start")
+
+    def update_rhythm_reference(self, *, prior_rate=None, today_offset=None):
+        self.smart_controller.update_reference(prior_rate=prior_rate, today_offset=today_offset)
 
     def phase(self, now, stage, trigger):
         self.stage = stage
@@ -324,6 +337,8 @@ class ProgressiveGuide(ContinuousGuide):
 
     def observe(self, event, now, *, eligible=True):
         result = super().observe(event, now, eligible=eligible)
+        if result["valid_interval"] and self.initial is not None:
+            self.response_tracker.add_action(event["estimated_s"])
         if self.initial is not None and self.stage == "listening":
             self.phase(now, "settling", "cadence_fit")
         if self.stage == "break_hold" and result["valid_interval"] and len(self.recent) >= 3:
@@ -331,10 +346,21 @@ class ProgressiveGuide(ContinuousGuide):
             self.phase(now, "guiding", "motion_returned")
         return result
 
+    def commit(self, now, gyro, brightness):
+        beat, missed = super().commit(now, gyro, brightness)
+        self.response_tracker.add_beat(beat["target_s"], beat["drum_bpm"])
+        return beat, missed
+
+    def pause(self, now):
+        super().pause(now)
+        self.response_tracker.clear()
+        self.arrangement_mode = "normal"
+
     def break_motion(self, now, reason):
         super().break_motion(now, reason)
         self.forecast_slow = False
         self.support_pulse = False
+        self.arrangement_mode = "normal"
         if reason == "motion_ended" and self.stage != "ended":
             self.phase(now, "ended", reason)
         elif self.stage in {"settling", "guiding"}:
@@ -373,6 +399,36 @@ class ProgressiveGuide(ContinuousGuide):
                 self.intervals.popleft()
             return
         super().finish_phrase(now, start, end, reference, number)
+        phrase_decision = self.decisions[-1] if self.decisions and self.decisions[-1].get("reason") == "phrase" else None
+        metrics = self.response_tracker.measure_phrase(
+            start, end,
+            observed_bpm=phrase_decision["observed_bpm"] if phrase_decision else None,
+            phase_bias_s=self.smart_controller.phase_bias_s,
+        )
+        decision = self.smart_controller.evaluate(
+            metrics,
+            music_bpm=self.bpm,
+            qualified=bool(phrase_decision and phrase_decision["qualified"]),
+            forecast_slow=self.forecast_slow,
+        )
+        self.last_response = decision["metrics"].to_dict()
+        self.arrangement_mode = decision["arrangement_mode"]
+        self.decision(
+            now, "smart_response", axis="response",
+            action=decision["action"], target_bpm=decision["target_bpm"],
+            desired_bpm=decision["desired_bpm"], arrangement=self.arrangement_mode,
+            **self.last_response,
+        )
+        if not self.adaptive or self.activity != "moving" or start < self.last_break:
+            return
+        if (decision["action"] == "probe_up" and self.goal is None
+                and decision["target_bpm"] is not None
+                and abs(decision["target_bpm"] / self.bpm - 1) > 0.003):
+            self.goal = decision["target_bpm"]
+            self.direction = 1
+            self.ramp_started = False
+        elif decision["action"] in ("hold", "yield") and self.goal is not None and self.direction > 0:
+            self.interrupt_ramp(now)
 
     def arrange(self, beat, notes, music):
         """Add percussion, then bass, harmony and melody across the first four bars."""
@@ -380,7 +436,10 @@ class ProgressiveGuide(ContinuousGuide):
         voices = ((), ("bass",), ("bass", "harmony"), ("bass", "harmony", "melody"))[layer]
         drums = notes if layer >= 2 else notes[:1] + [
             note for note in notes[1:] if layer and note["track"] == "hat" and not note.get("offset_beats")]
-        if self.support_pulse:
+        brightness = beat.get("brightness", .5)
+        if self.support_pulse or self.arrangement_mode == "support":
             drums = [{**drums[0], "velocity": min(1., drums[0]["velocity"] + .10)}, *drums[1:]]
-        return {**beat, "notes": drums, "music": {**music, "notes": [
+        elif self.arrangement_mode == "push":
+            brightness = min(1., brightness + .08)
+        return {**beat, "brightness": brightness, "notes": drums, "music": {**music, "notes": [
             note for note in music["notes"] if note["track"] in voices]}}

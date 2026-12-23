@@ -31,6 +31,7 @@ from .jump_rope import JUMP_DEFAULT_CRUISE, TIME_PRESETS, estimate_jump_count, r
 from .rhythm import MAX_DURATION, RhythmReplay, samples_from_frame
 from .running import DEFAULT_PACE_S_PER_M, RUN_DISTANCE_PRESETS, estimate_running_duration
 from .profiles import short_text
+from .smart_guidance import aggregate_personal_guidance
 from .sport import SPORTS, legacy_sport, sport_id
 from .trend_baseline import eligible, jump_prior, length_of, running_plan, running_prior, studio_jump_plan, trend_baseline
 
@@ -772,6 +773,50 @@ class Records:
             "cruise_median": round(prior["phases"]["cruise"], 2) if prior["phases"].get("cruise") is not None else None,
             "band": band, "recent_delta": recent_delta, "prior_source": prior_source, "phases": prior["phases"],
         }
+
+    def personal_guidance(self, sport, cutoff):
+        sport = sport_id(sport)
+        history = []
+        with self.journal.connect() as db:
+            rows = db.execute("""SELECT t.id, t.started, t.snapshot
+                FROM takes t
+                LEFT JOIN motion_records m ON m.take_id = t.id
+                WHERE t.status = 'saved'
+                  AND t.started < ?
+                  AND (m.id IS NULL OR (m.deleted = 0 AND m.include_in_baseline = 1))
+                ORDER BY t.started DESC, t.id DESC""", (cutoff,)).fetchall()
+            for row in rows:
+                snapshot = json.loads(row["snapshot"])
+                if snapshot.get("sport", "jump-rope") != sport or not snapshot.get("guidance_version"):
+                    continue
+                feel = (snapshot.get("assessment") or {}).get("pace_feel")
+                if feel not in ("slow", "just_right", "fast"):
+                    feel = None
+                events = db.execute(
+                    "SELECT payload FROM take_events WHERE take_id=? AND kind='smart_response' ORDER BY seq",
+                    (row["id"],),
+                ).fetchall()
+                phase_values = []
+                compliance_values = []
+                for event_row in events:
+                    payload = json.loads(event_row["payload"])
+                    count = payload.get("count") or 0
+                    lock_r = payload.get("lock_r")
+                    mean_phase = payload.get("mean_phase_s")
+                    if (isinstance(lock_r, (int, float)) and lock_r >= 0.65
+                            and count >= 4 and isinstance(mean_phase, (int, float))):
+                        phase_values.append(float(mean_phase))
+                    compliance = payload.get("compliance")
+                    if isinstance(compliance, (int, float)):
+                        compliance_values.append(float(compliance))
+                history.append({
+                    "pace_feel": feel,
+                    "phase_values": phase_values,
+                    "compliance_values": compliance_values,
+                })
+                if len(history) >= 10:
+                    break
+        return aggregate_personal_guidance(history)
 
 
 def records_csv(rows, sport):
